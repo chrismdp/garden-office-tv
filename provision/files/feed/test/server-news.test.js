@@ -38,7 +38,7 @@ test("a story in the billboard raises the major news card; an empty one raises n
   const feed = await startFeed({ env: { NEWS_URL: bbc.url }, port: 0, webRoot, log: (l) => logs.push(l), now: () => t });
   try {
     assert.deepEqual(newsCards(await state(feed.port)), [
-      { id: "news", rank: 10, text: "Major news · Sample storm closes every airport", why: "Leading BBC News since 14:00", urgent: false },
+      { id: "news", rank: 10, text: "Sample storm closes every airport", why: "Leading BBC News since 14:00", urgent: false },
     ]);
     page = { body: bbcPage(billboard(null)) };
     t = T0 + 5 * M;

@@ -287,7 +287,7 @@ export const NEWS_FOR_MS = 3 * H;
 // A story in the BBC News billboard, for its first three hours there.
 export function newsRule({ news, now }) {
   if (!news?.fresh || !news.story || !(now.getTime() - news.since < NEWS_FOR_MS)) return null;
-  return ex("news", `Major news \u00b7 ${news.story.headline}`, `Leading BBC News since ${clock(news.since)}`);
+  return ex("news", news.story.headline, `Leading BBC News since ${clock(news.since)}`);
 }
 
 // Which story leads and since when, {key, since}, or null with none. A story is known by its
