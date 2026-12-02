@@ -1,4 +1,4 @@
-# The Factory Floor
+# Garden Office TV
 
 The office TV shows the time, the few numbers Chris acts on, a flat picture of his house under the real sky, his photos, and anything out of the ordinary. It runs on `chris-mini`, a Late 2014 Mac mini running minimal Arch Linux, reached over Tailscale as `ssh chris-mini`.
 
