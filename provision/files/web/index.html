@@ -255,6 +255,8 @@
   #music .art { position: relative; flex: 1 1 auto; min-height: 0; aspect-ratio: 1; border-radius: 12px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); background: #23262b; }
   #music img { opacity: 0; transition: opacity 500ms var(--ease-out); }
   #music img.loaded { opacity: 1; }
+  #music.no-art .art, #music.no-art .bg { display: none; }
+  #music.no-art .title { font-size: 40px; line-height: 50px; }
   #music .words { position: relative; flex: none; width: 100%; text-align: center; white-space: nowrap; }
   #music .title { font-size: 30px; line-height: 38px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
   #music .by { font-size: 24px; line-height: 32px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; }

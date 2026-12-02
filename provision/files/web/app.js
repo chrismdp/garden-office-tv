@@ -809,6 +809,7 @@ function renderMusic(m) {
   if (!m) return;
   box.querySelector(".title").textContent = m.title;
   box.querySelector(".by").textContent = m.by;
+  box.classList.toggle("no-art", !m.art); // a track with no cover shows its words alone
   if (m.art === musicArt) return;
   musicArt = m.art;
   for (const img of box.querySelectorAll("img")) {
