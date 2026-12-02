@@ -1,0 +1,306 @@
+// The exceptions board: what is out of the ordinary right now, as pure functions from the
+// feed's state to a ranked list of at most three. Each rule has a stable id, a rank (1 is
+// shown first), a short line saying what is unusual (text, sentence case) and a shorter
+// one saying why it is on the board (why, or null), and fires only on fresh data: never on sample
+// data, stale data or data it does not have. A rule clears itself when its condition ends,
+// because the list is worked out afresh from the current state every time.
+
+import { londonDay } from "./sid.js";
+
+export const MAX_SHOWN = 3;
+
+const MIN = 60_000;
+const H = 60 * MIN;
+const DAY = 24 * H;
+
+// Highest first. A leave-by card ranks as leaveUrgent while it is under 10 minutes, and as
+// leave before that. Cards ranked above rain stay bright through the evening dim and show in
+// call mode.
+export const RANK = {
+  leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8, battery: 9,
+  talk: 10, decisions: 11, factory: 12, stuck: 13, post: 14,
+};
+export const aboveRain = (card) => card.rank < RANK.rain;
+
+export const FORECAST_FRESH_MS = 30 * MIN;
+const DECISION_OLD_MS = 7 * DAY;
+const DECISION_WINDOW_MS = 14 * DAY;
+const DECISION_SAMPLE_MS = H;
+const DECISION_MIN_SAMPLES = 24;
+const STUCK_MS = 3 * DAY;
+const MEETING_SOON_MS = 10 * MIN;
+const LEAVE_FROM_MS = 30 * MIN;
+const LEAVE_URGENT_MS = 10 * MIN;
+const LEAVE_AFTER_MS = 10 * MIN;
+const TALK_WITHIN_MS = 36 * H;
+const BUILD_WITHIN_MS = 48 * H;
+const HOT_RATIO = 2;
+export const PARCEL_FOR_MS = 2 * H;
+
+const londonFormat = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+// The wall-clock time in London (GMT in winter, BST in summer).
+export function londonTime(date) {
+  const parts = Object.fromEntries(londonFormat.formatToParts(date).map((p) => [p.type, p.value]));
+  return { hour: Number(parts.hour), minute: Number(parts.minute) };
+}
+
+const pad = (n) => String(n).padStart(2, "0");
+// A time as 24-hour London clock time, "10:42".
+const clock = (t) => { const c = londonTime(new Date(t)); return `${pad(c.hour)}:${pad(c.minute)}`; };
+const weekdayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "long" });
+// Whole calendar days from now's London day to t's: 0 today, 1 tomorrow, -1 yesterday.
+const daysAway = (t, now) => Math.round((Date.parse(londonDay(new Date(t))) - Date.parse(londonDay(now))) / DAY);
+const minutesOfDay = (date) => { const t = londonTime(date); return t.hour * 60 + t.minute; };
+const median = (xs) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+const ex = (id, text, why = null) => ({ id, rank: RANK[id], text, why });
+
+// --- The house ----------------------------------------------------------------------------
+// home: {fresh, plug, chrisHome, soc, weather}; fresh only while Home Assistant is
+// connected with a token (never the sample house).
+
+// The car is not on the charger from 22:00 until 06:00 London while Chris is home.
+export function carRule({ home, now }) {
+  if (!home?.fresh || home.chrisHome !== true || home.plug !== "EV Disconnected") return null;
+  const m = minutesOfDay(now);
+  if (m < 22 * 60 && m >= 6 * 60) return null;
+  return ex("car", "Car not plugged in", "Nothing on the charger overnight");
+}
+
+// The home battery is below 20% between 15:00 and 19:00 London, before the evening peak.
+export function batteryRule({ home, now }) {
+  if (!home?.fresh || home.soc == null || !(home.soc < 20)) return null;
+  const m = minutesOfDay(now);
+  if (m < 15 * 60 || m >= 19 * 60) return null;
+  return ex("battery", `Battery at ${Math.round(home.soc)}%`, "Before the evening peak");
+}
+
+const RAINING = new Set(["rainy", "pouring", "lightning-rainy", "snowy-rainy", "hail"]);
+const RAIN_SOON = new Set(["rainy", "pouring", "lightning-rainy"]);
+
+// It is dry now, and the hourly forecast has rain in the next hour: the hour now running
+// or one starting within 60 minutes.
+export function rainRule({ home, forecast, now }) {
+  if (!home?.fresh || !home.weather || RAINING.has(home.weather)) return null;
+  if (!forecast || now.getTime() - forecast.fetchedAt > FORECAST_FRESH_MS) return null;
+  const t = now.getTime();
+  const next = forecast.hourly
+    .map((f) => ({ start: Date.parse(f.datetime), condition: f.condition }))
+    .filter((f) => RAIN_SOON.has(f.condition) && f.start + H > t && f.start - t <= H)
+    .sort((a, b) => a.start - b.start)[0];
+  if (!next) return null;
+  const rain = next.condition === "pouring" ? "Heavy rain" : "Rain";
+  if (next.start <= t) return ex("rain", `${rain} due now`, "Dry now");
+  return ex("rain", `${rain} in ${Math.round((next.start - t) / MIN)} min`, "Dry now");
+}
+
+// weather.get_forecasts answers {response: {<entity>: {forecast: [...]}}}. Keep the time
+// and condition of each hour, nothing else.
+export function forecastFrom(result, entity, t) {
+  const list = result?.response?.[entity]?.forecast;
+  if (!Array.isArray(list)) return null;
+  return {
+    fetchedAt: t,
+    hourly: list
+      .filter((f) => typeof f?.datetime === "string" && Number.isFinite(Date.parse(f.datetime)) && typeof f.condition === "string")
+      .map((f) => ({ datetime: f.datetime, condition: f.condition })),
+  };
+}
+
+// --- See It Done --------------------------------------------------------------------------
+// world: {fresh, decisions: [{createdAt}], projects: [{id, name, queued, queuedAt}],
+// lastDoneAt: {projectId: iso}}; fresh only for live, not stale, See It Done data.
+
+// One sample of the open decision count an hour, kept for 14 days.
+export function recordDecisionSample(history, t, open) {
+  const last = history[history.length - 1];
+  if (last && t - last.t < DECISION_SAMPLE_MS) return history;
+  return [...history.filter((s) => s.t > t - DECISION_WINDOW_MS), { t, open }];
+}
+
+// The usual number of open decisions: the median of the last 14 days' samples, once there
+// is at least a day of them.
+export function usualOpenDecisions(history, now) {
+  const recent = history.filter((s) => s.t > now.getTime() - DECISION_WINDOW_MS).map((s) => s.open);
+  return recent.length < DECISION_MIN_SAMPLES ? null : median(recent);
+}
+
+// Any open decision older than seven days, or more than twice the usual number open (with a
+// usual count of 0, more than 2).
+export function decisionsRule({ world, history, now }) {
+  if (!world?.fresh) return null;
+  const t = now.getTime();
+  const ages = world.decisions.map((d) => t - Date.parse(d.createdAt)).filter((age) => age > DECISION_OLD_MS);
+  if (ages.length) {
+    const days = Math.floor(Math.max(...ages) / DAY);
+    if (ages.length === 1) return ex("decisions", "1 decision over a week old", `Waiting ${days} days`);
+    return ex("decisions", `${ages.length} decisions over a week old`, `The oldest waiting ${days} days`);
+  }
+  const usual = usualOpenDecisions(history ?? [], now);
+  const open = world.decisions.length;
+  if (usual == null || open <= 2 * Math.max(usual, 1)) return null;
+  return ex("decisions", `${open} decisions waiting`, `Usually ${Math.round(usual)}`);
+}
+
+// A project queued for work for more than three days with no task done in it since.
+export function stuckRule({ world, now }) {
+  if (!world?.fresh) return null;
+  const t = now.getTime();
+  const stuck = world.projects
+    .filter((p) => p.queued && p.queuedAt && t - Date.parse(p.queuedAt) > STUCK_MS)
+    .filter((p) => { const done = Date.parse(world.lastDoneAt?.[p.id] ?? ""); return !(done >= Date.parse(p.queuedAt)); })
+    .sort((a, b) => Date.parse(a.queuedAt) - Date.parse(b.queuedAt));
+  if (!stuck.length) return null;
+  const days = Math.floor((t - Date.parse(stuck[0].queuedAt)) / DAY);
+  const more = stuck.length > 1 ? `, and ${stuck.length - 1} more` : "";
+  // The day count first: a long name is cut short on the card, never the count.
+  return ex("stuck", `Stuck ${days} days · ${stuck[0].name}`, `Queued with no task done${more}`);
+}
+
+// --- The build factory ----------------------------------------------------------------------
+// factory: {fresh, stuck, stuckReason}; fresh only for live GitHub figures that are not stale.
+
+// An issue in See It Done's build factory is labelled stuck: the oldest one's title, and how
+// many more.
+export function factoryRule({ factory }) {
+  if (!factory?.fresh || !(factory.stuck > 0)) return null;
+  const what = factory.stuckReason ? `Factory stuck \u00b7 ${factory.stuckReason}` : "Factory stuck";
+  return ex("factory", what, factory.stuck > 1 ? `+${factory.stuck - 1} more stuck` : null);
+}
+
+// --- The Mac's facts file ------------------------------------------------------------------
+// facts: factsFrom()'s view of the file (lib/facts.js), times in milliseconds; fresh only
+// while the file is under 10 minutes old.
+
+const who = (m) => m.with ?? m.title;
+
+// A meeting starts within 10 minutes (a video call or any meeting with no journey to it),
+// until it starts.
+export function meetingRule({ facts, now }) {
+  if (!facts?.fresh) return null;
+  const t = now.getTime();
+  const next = facts.meetings
+    .filter((m) => m.leaveBy == null && m.start > t && m.start - t <= MEETING_SOON_MS)
+    .sort((a, b) => a.start - b.start)[0];
+  if (!next) return null;
+  const mins = Math.floor((next.start - t) / MIN);
+  const when = mins < 1 ? "Meeting starting" : `Meeting in ${mins} min`;
+  return ex("meeting", `${when} \u00b7 ${who(next)}`, next.kind === "video" ? `Video call at ${clock(next.start)}` : `Starts ${clock(next.start)}`);
+}
+
+function trainLine(train) {
+  const running = {
+    on_time: "on time",
+    cancelled: "cancelled",
+    delayed: (() => {
+      const late = train.delayMin ?? (train.expected != null ? Math.round((train.expected - train.departs) / MIN) : null);
+      return late > 0 ? `delayed ${late} min` : "delayed";
+    })(),
+  }[train.status];
+  return `${clock(train.departs)} train ${running}`;
+}
+
+// An in-person meeting's leave-by is within 30 minutes, and until 10 minutes after it. Under
+// 10 minutes to go it ranks above every other card. leaveAt is for the card's countdown line.
+export function leaveRule({ facts, now }) {
+  if (!facts?.fresh) return null;
+  const t = now.getTime();
+  const next = facts.meetings
+    .filter((m) => m.leaveBy != null && m.leaveBy - t <= LEAVE_FROM_MS && t - m.leaveBy <= LEAVE_AFTER_MS)
+    .sort((a, b) => a.leaveBy - b.leaveBy)[0];
+  if (!next) return null;
+  const left = next.leaveBy - t;
+  const when = left >= MIN ? `Leave in ${Math.floor(left / MIN)} min` : "Leave now";
+  const what = next.train ? trainLine(next.train) : who(next);
+  // With a train, the line already carries the time that matters; the why stays short so it
+  // never squeezes the train's running out of view.
+  const why = next.train ? (next.train.platform ? `Platform ${next.train.platform}` : null) : `Starts ${clock(next.start)}`;
+  return { ...ex("leave", `${when} \u00b7 ${what}`, why), rank: left < LEAVE_URGENT_MS ? RANK.leaveUrgent : RANK.leave, leaveAt: next.leaveBy };
+}
+
+// A talk away from the office starts within 36 hours: shown from 08:00 to 21:00 London, so it
+// is seen in time to pack a way to record it.
+export function talkRule({ facts, now }) {
+  if (!facts?.fresh) return null;
+  const m = minutesOfDay(now);
+  if (m < 8 * 60 || m >= 21 * 60) return null;
+  const t = now.getTime();
+  const next = facts.talksAway.filter((k) => k.start > t && k.start - t <= TALK_WITHIN_MS).sort((a, b) => a.start - b.start)[0];
+  if (!next) return null;
+  const days = daysAway(next.start, now);
+  const when = days === 0 ? "Talk today" : days === 1 ? "Talk tomorrow" : `Talk on ${weekdayFormat.format(new Date(next.start))}`;
+  return ex("talk", `${when} \u00b7 ${next.title}`, "Bring a way to record it");
+}
+
+const duration = (ms) => {
+  const mins = Math.max(0, Math.floor(ms / MIN));
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  return mins % 60 ? `${h} h ${mins % 60} min` : `${h} h`;
+};
+
+// An agent or session waiting on Chris: one card, the longest waiter, and how many others.
+export function agentRule({ facts, now }) {
+  if (!facts?.fresh || !facts.agentsWaiting.length) return null;
+  const [first, ...rest] = [...facts.agentsWaiting].sort((a, b) => a.since - b.since);
+  const what = first.what ? ` \u00b7 ${first.what}` : "";
+  return ex("agent", `${first.name} waiting ${duration(now.getTime() - first.since)}${what}`, rest.length ? `${rest.length} more waiting` : null);
+}
+
+// A CI or deploy run failed in the last 48 hours: the newest, with when.
+export function buildRule({ facts, now }) {
+  if (!facts?.fresh) return null;
+  const t = now.getTime();
+  const [last, ...rest] = facts.buildsFailed.filter((b) => t - b.at <= BUILD_WITHIN_MS).sort((a, b) => b.at - a.at);
+  if (!last) return null;
+  const days = daysAway(last.at, now);
+  const day = days === 0 ? "At" : days === -1 ? "Yesterday" : weekdayFormat.format(new Date(last.at));
+  const more = rest.length ? ` \u00b7 ${rest.length} more` : "";
+  return ex("build", `${last.what ?? "Build"} failed \u00b7 ${last.repo}`, `${day} ${clock(last.at)}${more}`);
+}
+
+// A post from the last day with at least twice the usual engagement: the hottest.
+export function postRule({ facts }) {
+  if (!facts?.fresh) return null;
+  const hot = facts.postsHot
+    .map((p) => ({ ...p, ratio: p.engagement / p.usual }))
+    .filter((p) => p.ratio >= HOT_RATIO)
+    .sort((a, b) => b.ratio - a.ratio)[0];
+  if (!hot) return null;
+  return ex("post", `Post taking off \u00b7 ${hot.title}`, `${hot.ratio.toFixed(1)}\u00d7 usual`);
+}
+
+// --- The parcel at the door -----------------------------------------------------------------
+// parcel: {at, image} from the package camera's event (Home Assistant), or null. Shown for two
+// hours: Home Assistant does not say when the parcel has been taken in.
+export function parcelRule({ parcel, now }) {
+  if (!parcel || now.getTime() - parcel.at >= PARCEL_FOR_MS) return null;
+  return { ...ex("parcel", "Parcel at the door", `Seen at ${clock(parcel.at)}`), image: parcel.image ?? null };
+}
+
+// --- The board ----------------------------------------------------------------------------
+
+export const RULES = {
+  leave: leaveRule, meeting: meetingRule, agent: agentRule, build: buildRule, rain: rainRule, parcel: parcelRule,
+  car: carRule, battery: batteryRule, talk: talkRule, decisions: decisionsRule, factory: factoryRule, stuck: stuckRule, post: postRule,
+};
+
+// Rank first, one line per rule, at most three.
+export function rankExceptions(list) {
+  const seen = new Set();
+  return [...list]
+    .sort((a, b) => a.rank - b.rank)
+    .filter((e) => (seen.has(e.id) ? false : seen.add(e.id)))
+    .slice(0, MAX_SHOWN);
+}
+
+// input: {now, home, forecast, world, history, facts, parcel, factory}.
+export function exceptionsFrom(input) {
+  return rankExceptions(Object.values(RULES).map((rule) => rule(input)).filter(Boolean));
+}

@@ -1,0 +1,82 @@
+// A stand-in for GitHub's REST API, enough for the factory: issue search by the query string
+// (answering total_count and the first item), the closed and merged searches the flow table
+// pages through (filtered by UTC date, as GitHub's date qualifiers are), and the open pull
+// requests. It records every request's path, query and headers, and can be told to fail.
+import http from "node:http";
+
+const REPO = " repo:chrismdp/seeitdone";
+const CLOSED = /^is:issue is:closed reason:completed closed:>=(\d{4}-\d{2}-\d{2})$/;
+const MERGED = /^is:pr is:merged merged:>=(\d{4}-\d{2}-\d{2})$/;
+
+export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [] } = {}) {
+  const fake = {
+    counts, stuckTitle, pulls,
+    closed, // issues closed as completed: [{created_at, closed_at}]
+    merged, // merged pull requests: [{closed_at, pull_request: {merged_at}}]
+    requests: [],
+    failWith: null, // an HTTP status to answer every request with, or null
+    failListsWith: null, // an HTTP status to answer the closed and merged searches with, or null
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://github.test");
+    fake.requests.push({ path: url.pathname, params: Object.fromEntries(url.searchParams), headers: req.headers });
+    const send = (status, body) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (fake.failWith) return send(fake.failWith, { message: "API rate limit exceeded" });
+    if (url.pathname === "/search/issues") {
+      const q = url.searchParams.get("q");
+      // As GitHub: an issue search must say whether it wants issues or pull requests.
+      if (!/(^| )is:(issue|pr|pull-request)( |$)/.test(q)) return send(422, { message: "Query must include 'is:issue' or 'is:pull-request'" });
+      const bare = q.endsWith(REPO) ? q.slice(0, -REPO.length) : null;
+      const listed = bare && (CLOSED.exec(bare) ? ["closed", CLOSED.exec(bare)[1]] : MERGED.exec(bare) ? ["merged", MERGED.exec(bare)[1]] : null);
+      if (listed) {
+        if (fake.failListsWith) return send(fake.failListsWith, { message: "Server Error" });
+        const [list, since] = listed;
+        const when = (item) => (list === "closed" ? item.closed_at : item.pull_request?.merged_at ?? item.closed_at);
+        const all = fake[list].filter((item) => when(item).slice(0, 10) >= since);
+        const perPage = Number(url.searchParams.get("per_page") ?? 30);
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return send(200, { total_count: all.length, incomplete_results: false, items: all.slice((page - 1) * perPage, page * perPage) });
+      }
+      if (!(q in fake.counts)) return send(422, { message: `unexpected query ${q}` });
+      const total = fake.counts[q];
+      const items = total > 0 ? [{ number: 1, title: q.includes("label:stuck") && !q.includes("-label:stuck") ? fake.stuckTitle : "An issue" }] : [];
+      return send(200, { total_count: total, incomplete_results: false, items });
+    }
+    if (url.pathname === "/repos/chrismdp/seeitdone/pulls") return send(200, fake.pulls);
+    return send(404, { message: "Not Found" });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  fake.url = `http://127.0.0.1:${server.address().port}`;
+  fake.close = () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); });
+  return fake;
+}
+
+// The searches the factory sends every minute, with today's live numbers.
+export const Q = {
+  assignedIssues: "is:issue is:open assignee:chrismdp repo:chrismdp/seeitdone",
+  assignedPulls: "is:pr is:open assignee:chrismdp repo:chrismdp/seeitdone",
+  new: "is:issue is:open -label:build -label:later -label:stuck comments:0 repo:chrismdp/seeitdone",
+  refining: "is:issue is:open -label:build -label:later -label:stuck comments:>0 repo:chrismdp/seeitdone",
+  ready: "is:issue is:open label:build -label:working repo:chrismdp/seeitdone",
+  building: "is:issue is:open label:working repo:chrismdp/seeitdone",
+  stuck: "is:issue is:open label:stuck repo:chrismdp/seeitdone",
+};
+export const LIVE_COUNTS = {
+  [Q.assignedIssues]: 1,
+  [Q.assignedPulls]: 0,
+  [Q.new]: 4,
+  [Q.refining]: 5,
+  [Q.ready]: 8,
+  [Q.building]: 3,
+  [Q.stuck]: 1,
+};
+
+export const pull = (ref) => ({ number: 1, head: { ref } });
+// An issue closed as completed, opened `hours` before it closed.
+export const closedIssue = (closedAt, hours) => ({
+  number: 1, created_at: new Date(Date.parse(closedAt) - Math.round(hours * 3_600_000)).toISOString(), closed_at: closedAt,
+});
+export const mergedPull = (mergedAt) => ({ number: 1, closed_at: mergedAt, pull_request: { merged_at: mergedAt } });

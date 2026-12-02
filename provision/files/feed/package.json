@@ -1,0 +1,9 @@
+{
+  "name": "factory-floor-feed",
+  "private": true,
+  "type": "module",
+  "description": "Local feed for the Factory Floor TV: serves the world page, relays Home Assistant and See It Done.",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

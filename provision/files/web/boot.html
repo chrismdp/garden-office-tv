@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>The Factory Floor</title>
+<style>
+  @font-face { font-family: "Inter"; src: url("inter-var.woff2") format("woff2-variations"), url("inter-var.woff2") format("woff2"); font-weight: 100 900; }
+  html, body { margin: 0; height: 100%; background: #0e0f12; color: #eef0f3; overflow: hidden; cursor: none;
+    font-family: "Inter", "DejaVu Sans", sans-serif; display: flex; align-items: center; justify-content: center; flex-direction: column;
+    -webkit-font-smoothing: antialiased; }
+  #clock { font-size: 26vh; font-weight: 250; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; line-height: 1; }
+  #note { font-size: 2.6vh; color: #7d838c; margin-top: 3vh; }
+</style>
+</head>
+<body>
+<div id="clock">--:--</div>
+<div id="note">Starting the feed</div>
+<script>
+  // Shown by the kiosk until the local feed answers, then replaced by the screen's page.
+  var feed = "http://127.0.0.1:4180/";
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function tick() { var d = new Date(); document.getElementById("clock").textContent = pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+  function probe() {
+    fetch(feed + "healthz", { mode: "no-cors", cache: "no-store" })
+      .then(function () { location.replace(feed); })
+      .catch(function () { setTimeout(probe, 1000); });
+  }
+  tick(); setInterval(tick, 1000); probe();
+</script>
+</body>
+</html>

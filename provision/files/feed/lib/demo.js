@@ -1,0 +1,123 @@
+// Demo mode, for photographing the screen: the whole state the page draws, made up. Nothing in
+// it comes from Home Assistant, See It Done, GitHub, the Mac's files or the cameras, so nothing
+// of Chris's can show. A phone's AirPlay picture (a mirrored screen or a cast) still shows:
+// what he puts on it is his own choice for the photo. It goes through the same views as the real data, marked
+// live (so no "Sample data" mark and no dimming), and the page draws a generic house for it.
+//
+// Every name here is invented.
+
+import { summarise, goalsFrom } from "./sid.js";
+import { assignSlots, pickShown } from "./slots.js";
+import { leadTimeText, STAGES, FIGURES } from "./factory.js";
+import { applyEntities, homeView } from "./home.js";
+import { homeFixture } from "./home-fixture.js";
+import { marketsView } from "./markets.js";
+import { initialTakeover, viewTakeover } from "./takeover.js";
+
+export const DEMO_MINUTES = 15; // how long demo mode lasts when no time is given
+export const DEMO_MAX_MINUTES = 120;
+// Stock photo names in the demo set: no dots but the extension, no slashes.
+export const DEMO_PHOTO = /^[a-z0-9][a-z0-9_-]*\.jpe?g$/i;
+
+const MIN = 60_000;
+const H = 60 * MIN;
+const SLOT_COUNT = 9;
+
+// See It Done's API shapes, as lib/fixture.js has them.
+function demoWorld(now) {
+  const t = now.getTime();
+  const iso = (ms) => new Date(ms).toISOString();
+  const p = (id, name, extra = {}) => ({ id, name, archivedAt: null, queued: false, workAsked: null, nextTask: null, ...extra });
+  const projects = [
+    p("d-1", "Onboarding Redesign", { queued: true }),
+    p("d-2", "Spring Workshop"),
+    p("d-3", "Customer Interviews"),
+    p("d-4", "Pricing Page"),
+    p("d-5", "Newsletter"),
+    p("d-6", "Mobile App"),
+  ];
+  const decisions = [
+    { id: "d-d1", question: "Which venue for the workshop?", projectId: "d-2", snoozedUntil: null },
+    { id: "d-d2", question: "Monthly or annual plans first?", projectId: "d-4", snoozedUntil: null },
+    { id: "d-d3", question: "Ship the beta on Friday?", projectId: "d-6", snoozedUntil: null },
+  ];
+  const tasks = [];
+  for (let i = 0; i < 9; i++) tasks.push({ id: `d-t${i}`, projectId: projects[i % 6].id, doneAt: iso(t - (12 + i * 23) * MIN) });
+  return { projects, decisions, tasks };
+}
+
+const DEMO_GOALS = [
+  { id: "missed", goals: ["Send the workshop invitations"] },
+  { id: "today", goals: ["Review the onboarding prototype"] },
+  { id: "week", goals: ["Interview five customers", "Publish the new pricing page", "Plan the spring workshop agenda"] },
+  { id: "month", goals: ["Launch the mobile beta", "Write two case studies"] },
+  { id: "quarter", goals: ["Run the spring workshop", "Grow the newsletter to 5,000 readers"] },
+  { id: "year", goals: ["Ship version 2.0", "Speak at three conferences"] },
+].map((g) => ({ id: g.id, goals: g.goals.map((title) => ({ title })) }));
+
+function demoMarkets(now) {
+  const row = (name, day, week, allTime) => ({ name, day_change_pct: day, week_change_pct: week, all_time_pct: allTime });
+  return {
+    fetched_at: now.toISOString(),
+    total: { day_change_pct: 0.6, week_change_pct: 1.9, all_time_pct: 14.2 },
+    accounts: [row("ISA", 0.8, 2.4, 11.6), row("SIPP", 0.5, 1.7, 17.3), row("Company", -0.3, 0.4, 6.8)],
+    movers: [{ name: "Northwind Energy", day_change_pct: 5.3 }, { name: "Globex", day_change_pct: -4.1 }],
+    headline: null,
+  };
+}
+
+function demoFactory() {
+  const queues = { new: 3, refining: 4, ready: 5, building: 2, inReview: 2 };
+  return {
+    source: "live", stale: false, ready: true,
+    needsMe: 2, stuck: 0, stuckReason: null,
+    queues: Object.fromEntries(STAGES.map((k) => [k, queues[k] ?? 0])),
+    over: Object.fromEntries(FIGURES.map((k) => [k, false])),
+    warning: "",
+    flow: {
+      stale: false, ready: true,
+      today: { leadTime: leadTimeText(3.5 * H), merged: 4 },
+      week: { leadTime: leadTimeText(26 * H), merged: 21 },
+    },
+  };
+}
+
+// The state the page draws in demo mode, in the shape of the feed's snapshot. photos: the
+// stock landscapes' names. airplay: the live AirPlay state, passed through.
+export function demoSnapshot(now, { photos = [], until = null, airplay = { on: false, src: null, publisher: null } } = {}) {
+  const world = summarise(demoWorld(now), now);
+  const placed = assignSlots({}, pickShown(world.projects, world.lastDoneAt, SLOT_COUNT), SLOT_COUNT);
+  return {
+    demo: { until },
+    ha: { connected: true, reason: null },
+    home: homeView(applyEntities({}, homeFixture(now, {})), { now, source: "live", useHaSun: true }),
+    takeover: viewTakeover(initialTakeover(), now.getTime()),
+    airplay,
+    camera: { ready: false, stillFresh: false, liveFresh: false },
+    world: {
+      source: "live",
+      stale: false,
+      ready: true,
+      slotCount: SLOT_COUNT,
+      projects: world.projects
+        .filter((p) => p.id in placed.slots)
+        .map((p) => ({ id: p.id, name: p.name, busy: p.busy, slot: placed.slots[p.id] })),
+      decisionsWaiting: world.decisions.length,
+      tasksDoneToday: world.tasksDoneToday,
+    },
+    exceptions: [],
+    facts: { source: "live" },
+    screen: { call: false, evening: null, doneToday: world.tasksDoneToday },
+    markets: marketsView({ source: "live", data: demoMarkets(now) }, now),
+    goals: { source: "live", stale: false, ready: true, ...goalsFrom(DEMO_GOALS) },
+    factory: demoFactory(),
+    photos: photos.map((name) => `/demo-photos/${name}`),
+  };
+}
+
+// How long a request for demo mode lasts, in minutes: the default when none is given, whole
+// minutes from 1 to the most; null for anything else.
+export function demoMinutes(value) {
+  if (value === undefined || value === null) return DEMO_MINUTES;
+  return Number.isInteger(value) && value >= 1 && value <= DEMO_MAX_MINUTES ? value : null;
+}

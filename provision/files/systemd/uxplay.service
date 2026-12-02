@@ -1,0 +1,18 @@
+[Unit]
+Description=UxPlay AirPlay mirroring receiver (Factory Floor)
+# go2rtc (factory-floor-door) takes the mirrored picture; UxPlay stops if it cannot reach it.
+After=network-online.target avahi-daemon.service kiosk.service factory-floor-door.service
+Wants=network-online.target avahi-daemon.service factory-floor-door.service
+PartOf=kiosk.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=chris
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+ExecStart=/usr/local/bin/factory-floor-airplay
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

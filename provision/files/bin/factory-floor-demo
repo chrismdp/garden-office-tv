@@ -1,0 +1,28 @@
+#!/bin/bash
+# Demo mode, for photographing the TV: made-up figures and goals, a generic house and stock
+# landscapes, with nothing live on screen (no Home Assistant, See It Done, GitHub, calendar,
+# portfolio, photos of yours or door camera; a phone casting or mirroring still shows). It ends by itself.
+# Run on chris-mini (or from the Mac: ssh chris-mini factory-floor-demo ...):
+#   factory-floor-demo [MINUTES]   on for MINUTES (1 to 120; 15 when not given)
+#   factory-floor-demo off         back to live at once
+# A restart of the feed also ends it.
+set -eu
+
+usage() {
+  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+post() {
+  curl -sS --fail-with-body -X POST -H 'Content-Type: application/json' --data "$1" "http://127.0.0.1:4180/test/demo"
+  echo
+}
+
+case "${1:-}" in
+  off) post '{"off":true}' ;;
+  "") post '{}' ;;
+  *)
+    [[ "$1" =~ ^[0-9]{1,3}$ ]] || usage
+    post "{\"minutes\":$((10#$1))}"
+    ;;
+esac

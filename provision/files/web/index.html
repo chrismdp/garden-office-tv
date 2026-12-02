@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>The Factory Floor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  @font-face {
+    font-family: "Inter";
+    src: url("inter-var.woff2") format("woff2-variations"), url("inter-var.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: block;
+  }
+  :root {
+    --bg: #0e0f12;
+    --ink: #eef0f3;
+    --soft: #b9bec6;
+    --quiet: #7d838c;
+    --faint: #5a6068;
+    --red: #f2554b;
+    --amber: #e8b34f;
+    /* The portfolio's direction marks: tints, not signals. */
+    --up: #87b394;
+    --down: #c99487;
+    --m: 72px;
+    /* Motion: natural easing, short, settling to stillness. */
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-in-out: cubic-bezier(0.45, 0, 0.25, 1);
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; cursor: none; }
+  body {
+    color: var(--ink);
+    font-family: "Inter", sans-serif;
+    font-feature-settings: "tnum" 1, "cv11" 1;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* The screen is laid out at 1920 x 1080 and scaled to fit. */
+  #screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+
+  /* --- Left column: time, decisions, goals, markets ---------------------------------- */
+  #left {
+    position: absolute; left: var(--m); top: 58px; bottom: var(--m); width: 584px;
+    display: flex; flex-direction: column;
+  }
+  /* The clock alone uses proportional figures; app.js sets each big number's left margin so
+     its ink sits flush with the labels. */
+  .time { font-size: 128px; font-weight: 250; letter-spacing: -0.035em; line-height: 1; font-variant-numeric: proportional-nums; font-feature-settings: "tnum" 0, "cv11" 1; }
+  .date { font-size: 30px; font-weight: 400; color: var(--soft); margin-top: 10px; letter-spacing: 0.005em; }
+  /* The garden office now, a small stack at the right of the clock, its first figure's top
+     on the time's and its last on the time's baseline: the room's temperature, what the
+     heater is set to and the room's humidity, each a figure and a word. The room's figures
+     are quiet. The heater's setting is red while the heater is heating and white otherwise.
+     A figure not known is faint; sample figures, and figures while Home Assistant is offline,
+     stay the quiet grey, never coloured. */
+  #left > .clock { display: flex; justify-content: space-between; align-items: flex-start; }
+  #office { display: grid; grid-template-columns: auto auto; column-gap: 12px; align-items: last baseline; margin-top: 4px; }
+  #office .q { display: contents; }
+  #office .n { font-size: 34px; font-weight: 300; line-height: 41px; letter-spacing: -0.02em; color: var(--soft); text-align: right; white-space: nowrap; }
+  #office .l { font-size: 18px; color: var(--quiet); letter-spacing: 0.01em; white-space: nowrap; }
+  #office.dim .n { color: var(--quiet); }
+  #office .q.on .n { color: var(--red); }
+  #office .q.off .n { color: var(--ink); }
+  #office.dim .q .n { color: var(--quiet); }
+  #office .q.none .n { color: var(--faint); }
+  /* The goals take whatever height the column has left between the decisions and the
+     portfolio, which keeps its size. */
+  .stats { flex: 1; min-height: 0; margin-top: 32px; display: flex; flex-direction: column; gap: 18px; }
+  .stat .num { font-size: 104px; font-weight: 300; line-height: 1; letter-spacing: -0.03em; display: flex; align-items: center; }
+  .stat .label { font-size: 24px; font-weight: 400; color: var(--quiet); margin-top: 10px; letter-spacing: 0.005em; }
+  #decisions .num { color: var(--faint); }
+  #decisions.waiting .num { color: var(--up); }
+  /* A number whose own data is stale or sample: the quiet grey, never coloured. */
+  #decisions.dim .num { color: var(--quiet); }
+  .none .num .v { color: var(--faint); }
+
+  /* The build factory beside the decisions: what waits on Chris and what is stuck, two figures
+     right-aligned in the two figure columns of the tables below, their labels on the decisions
+     label's baseline. Quiet grey; "Needs me" above 0 in the decisions' green. Red, the alarm,
+     for "Stuck" above 0 and for "Needs me" over its control limit (app.js sets both only on
+     live figures). */
+  .lead { display: flex; justify-content: space-between; align-items: last baseline; }
+  .lead #decisions { flex: none; white-space: nowrap; }
+  #factory { display: grid; grid-template-columns: repeat(2, 128px); }
+  #factory .q { text-align: right; white-space: nowrap; }
+  #factory .n { font-size: 64px; font-weight: 300; line-height: 1; letter-spacing: -0.025em; color: var(--quiet); }
+  #factory .l { font-size: 24px; color: var(--quiet); margin-top: 10px; letter-spacing: 0.005em; }
+  #factory .q.go .n { color: var(--up); }
+  #factory .q.alarm .n { color: var(--red); }
+  #factory .q.none .n { color: var(--faint); }
+
+  /* Chris's goals from See It Done: today's a little larger, then the week, the quarter and
+     the year, each title one line. app.js fills the height the block has, in that order.
+     Overdue goals carry a soft amber tint, never the factory's red. */
+  #goals { min-height: 0; overflow: hidden; }
+  #goals .group + .group { margin-top: 14px; }
+  #goals .head { font-size: 22px; line-height: 28px; color: var(--quiet); letter-spacing: 0.005em; margin-bottom: 2px; }
+  #goals .head { display: flex; justify-content: space-between; gap: 16px; }
+  /* Over three goals in a period: worth noticing, so a soft orange, never the factory's red. */
+  #goals .over { color: #e39d62; }
+  #goals .item, #goals .more, #goals .count, #goals .empty { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #goals .item { font-size: 24px; line-height: 34px; color: var(--soft); letter-spacing: 0.002em; }
+  #goals .today .item { font-size: 29px; line-height: 40px; color: var(--ink); letter-spacing: -0.005em; }
+  #goals .today .item.overdue { color: #e6c792; }
+  #goals .more, #goals .count, #goals .empty { font-size: 22px; line-height: 30px; color: var(--quiet); letter-spacing: 0.005em; }
+  #goals.dim .item, #goals.dim .today .item, #goals.dim .today .item.overdue, #goals.dim .over { color: var(--quiet); }
+  #goals .changed { animation: changed 1400ms ease-out; }
+
+  /* The factory's flow and the portfolio: two small tables in one style. Figures right-aligned
+     in tabular numbers, in 128px columns, so the flow's two sit under the portfolio's last two. */
+  #flow table, #markets table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #flow col.name, #markets col.name { width: auto; }
+  #flow col.fig, #markets col.fig { width: 128px; }
+  #flow th, #flow td, #markets th, #markets td { padding: 0; font-weight: 400; white-space: nowrap; }
+  #flow thead th, #markets thead th { font-size: 22px; color: var(--quiet); text-align: right; padding-bottom: 12px; letter-spacing: 0.005em; }
+  #flow thead th.title, #markets thead th.title { text-align: left; font-size: 24px; }
+  #flow tbody th, #markets tbody th { text-align: left; font-size: 24px; color: var(--soft); letter-spacing: 0.005em; }
+  #flow td, #markets td { text-align: right; font-size: 29px; font-weight: 350; color: var(--soft); line-height: 46px; letter-spacing: -0.01em; }
+  /* The flow: lead time and merges, today and over 7 days, a little tighter than the portfolio
+     so the goals keep their room. The 7-day lead time turns red over its control limit. Under
+     it, one line in the alarm red when a stage of the factory piles up past its own limit. It
+     takes no room when empty: when it comes, the table rises by a line and the goals give it up,
+     because an alarm is worth that. */
+  #flow thead th { padding-bottom: 4px; }
+  #flow td { line-height: 38px; }
+  #flow td.none .v { color: var(--faint); }
+  #flow td.alarm .v { color: var(--red); }
+  #flow.dim td, #flow.dim tbody th, #flow.dim td .v { color: var(--quiet); }
+  #flow .warning:has(> .v:empty) { display: none; }
+  #flow .warning { height: 30px; margin-top: 2px; font-size: 22px; line-height: 30px; color: var(--red); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The portfolio: today, the week and all time, for the total and each account, tinted by
+     direction: muted green up, clay down. */
+  #markets tr.total th { font-size: 26px; color: var(--ink); }
+  #markets tr.total td { font-size: 33px; font-weight: 300; color: var(--ink); line-height: 58px; letter-spacing: -0.02em; }
+  #markets td.up .v { color: var(--up); }
+  #markets td.down .v { color: var(--down); }
+  #markets td.none .v { color: var(--faint); }
+  #markets.dim td, #markets.dim tbody th { color: var(--quiet); }
+  #markets.dim td .v { color: var(--quiet); }
+  /* The day's big movers, one quiet line under the table. Its room is kept when it is empty,
+     so the table never moves when it comes or goes. */
+  #markets .movers { height: 30px; margin-top: 14px; font-size: 22px; line-height: 30px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .v.changed { animation: changed 1400ms ease-out; }
+  @keyframes changed { 0% { opacity: 0.15; } 100% { opacity: 1; } }
+
+  /* The decisions queue cleared: the green number gives way to a calm 0 while a soft light
+     blooms once around it and a tick draws itself beside it; then all is still. */
+  #decisions .num { position: relative; }
+  #decisions .ghost, #decisions .bloom, #decisions .tick { position: absolute; pointer-events: none; }
+  #decisions .ghost { animation: ghost 760ms var(--ease-in-out) both; }
+  @keyframes ghost { from { opacity: 1; } to { opacity: 0; transform: scale(0.97); } }
+  #decisions .v.settle { animation: settle 900ms var(--ease-out) 140ms both; }
+  @keyframes settle { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
+  #decisions .bloom {
+    width: 300px; height: 300px; margin: -150px 0 0 -150px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(214, 220, 228, 0.16) 0%, rgba(214, 220, 228, 0.07) 34%, rgba(214, 220, 228, 0) 66%);
+    animation: bloom 1700ms var(--ease-out) both;
+  }
+  @keyframes bloom { 0% { opacity: 0; transform: scale(0.55); } 32% { opacity: 1; } 100% { opacity: 0; transform: scale(1.08); } }
+  #decisions .tick { width: 46px; height: 46px; margin-top: -23px; animation: tick-out 520ms var(--ease-in-out) 1300ms both; }
+  #decisions .tick path { fill: none; stroke: var(--soft); stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 560ms var(--ease-out) 260ms both; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes tick-out { from { opacity: 1; } to { opacity: 0; transform: translateY(-3px); } }
+
+  /* The end of the day: the goals turn away on their left edge like a page, then "done
+     today" turns in flat behind them. Back the same way 20 minutes later. */
+  .swap { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); perspective: 900px; }
+  .swap > * { grid-area: 1 / 1; transform-origin: 0 50%; backface-visibility: hidden; }
+  #done { align-self: start; }
+  #goals { transition: opacity 520ms var(--ease-out) 380ms, transform 760ms var(--ease-out) 380ms; }
+  #done { opacity: 0; transform: rotateY(-38deg); transition: opacity 340ms var(--ease-in-out), transform 420ms cubic-bezier(0.55, 0, 0.75, 0.2); }
+  #done .num { color: var(--ink); }
+  #done.dim .num { color: var(--quiet); }
+  body.done-today #goals { opacity: 0; transform: rotateY(-38deg); transition: opacity 340ms var(--ease-in-out), transform 420ms cubic-bezier(0.55, 0, 0.75, 0.2); }
+  body.done-today #done { opacity: 1; transform: none; transition: opacity 520ms var(--ease-out) 380ms, transform 760ms var(--ease-out) 380ms; }
+
+  /* The only sign that data is sample or stale: small, but readable from across the room. */
+  #marks { position: absolute; left: var(--m); bottom: 26px; font-size: 24px; line-height: 1; color: var(--quiet); letter-spacing: 0.01em; }
+
+  /* --- Right two thirds: the house as one tile among Chris's photos -------------------
+     Four equal tiles: the house top left, three photos in the others. With fewer photos the
+     tiles grow to share the space; with none the house has the whole side. Any cards have
+     their own strip below the tiles (--strip, set by app.js): the tiles ease up to make room
+     for it, and down again once the last card has gone. */
+  #right {
+    position: absolute; left: 688px; right: var(--m); top: var(--m); bottom: calc(var(--m) + var(--strip, 0px));
+    display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 24px;
+    transition: bottom 560ms var(--ease-in-out) var(--strip-delay, 0ms);
+  }
+  body.instant #right { transition: none; }
+  #house { position: relative; grid-area: 1 / 1 / 3 / 3; overflow: hidden; border-radius: 22px; background: #1c2943; }
+  /* With photos the house sits top left, so the right-hand column is all photos: a phone
+     mirrored portrait covers only that column (#airplay.portrait). */
+  #right.with-photos #house { grid-area: 1 / 1 / 2 / 2; }
+  #right.photos-1 { grid-template-rows: 1fr; }
+  #right.photos-2 .tile:nth-child(2) { grid-column: 1 / 3; }
+  /* The picture is drawn at the full side's size (1184 x 936) and scaled to the tile as one,
+     sky, clouds and rain together (app.js sets the scale). */
+  #house .art { position: absolute; left: 0; top: 0; width: 1184px; height: 936px; transform-origin: 0 0; }
+  #house .art > * { position: absolute; inset: 0; }
+  #house svg { display: block; width: 100%; height: 100%; }
+  #clouds { overflow: hidden; }
+  #clouds .cloud { position: absolute; left: 0; top: 0; will-change: transform; }
+  #clouds .cloud svg { width: auto; height: auto; }
+  #precip { overflow: hidden; pointer-events: none; }
+  #precip .fall { position: absolute; left: -200px; right: 0; top: -200px; bottom: 0; will-change: transform; }
+  #precip.fog { background: linear-gradient(to bottom, rgba(205, 211, 217, 0.0) 10%, rgba(205, 211, 217, 0.38) 70%, rgba(205, 211, 217, 0.5)); }
+  /* The house now: the solar panels while they generate, the battery, the car and the hot
+     water, one quiet line along the foot of the house in the movers' voice, over a soft shade
+     that keeps it readable on the lawn by day and by night. A long line steps down a little in
+     size to fit the tile (app.js). */
+  #house-line {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 44px 26px 15px;
+    background: linear-gradient(to top, rgba(14, 15, 18, 0.82), rgba(14, 15, 18, 0.62) 45%, rgba(14, 15, 18, 0));
+    font-size: 26px; line-height: 34px; color: var(--quiet); letter-spacing: 0.005em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: opacity 1200ms var(--ease-in-out);
+  }
+  #house-line.empty { opacity: 0; }
+
+  /* The photo tiles are the grid's own items. */
+  #photos { display: contents; }
+  .tile { position: relative; overflow: hidden; border-radius: 22px; background: #16181c; display: none; }
+  #right.with-photos .tile.used { display: block; }
+  .tile .layer { position: absolute; inset: 0; opacity: 0; transition: opacity 2s ease-in-out; }
+  .tile .layer.shown { opacity: 1; }
+  .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .tile .bg, .tile .fg2 { display: none; }
+  /* Two portrait photos side by side, filling the tile between them, each cut a little at the
+     top and bottom and held about a third of the way down, where faces are. */
+  .tile .pair .fg, .tile .pair .fg2 { width: calc(50% - 3px); object-position: 50% 35%; }
+  .tile .pair .fg2 { display: block; left: auto; }
+  /* A photo much taller or wider than its tile, with no second portrait to pair it with,
+     shows whole, over a blurred, darkened copy of itself, so no face is cut. */
+  .tile .whole .fg { object-fit: contain; }
+  .tile .whole .bg { display: block; filter: blur(24px) brightness(0.45); transform: scale(1.2); }
+  .tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 70px 6px rgba(14, 15, 18, 0.55); pointer-events: none; }
+
+  /* --- Exceptions: one line each, in their own strip below the tiles --------------------
+     The strip is the tiles' width and grows upwards, most important card first; the tiles
+     above make room for it, so a card never covers a photo. */
+  #exceptions { position: absolute; left: 688px; right: var(--m); bottom: var(--m); display: flex; flex-direction: column; gap: 12px; }
+  .card {
+    position: relative; height: 68px; border-radius: 16px; background: #16181c; box-sizing: border-box;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.035);
+    display: flex; align-items: center; gap: 16px; padding: 0 30px 0 26px; white-space: nowrap; overflow: hidden;
+  }
+  .card .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--amber); flex: none; }
+  /* Only the "what" gives way, with an ellipsis: its essential part comes first. */
+  .card .what { font-size: 26px; font-weight: 500; color: var(--ink); letter-spacing: -0.005em; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .why { font-size: 22px; font-weight: 400; margin-left: 4px; color: var(--soft); flex: none; }
+  /* A new card rises a few pixels as it fades in; several at once follow each other by 80 ms.
+     A card leaving fades where it is, and the others glide to close the gap. */
+  .card.new { animation: rise 420ms var(--ease-out) var(--delay, 0ms) both; }
+  @keyframes rise { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+  .card.leaving { position: absolute; left: 0; right: 0; opacity: 0; transform: scale(0.985); transition: opacity 300ms var(--ease-in-out), transform 300ms var(--ease-in-out); }
+  .card.glide { transition: transform 460ms var(--ease-out); }
+  /* The leave-by countdown: a hairline along the foot of the card, shortening to the time to go. */
+  .card .left { position: absolute; left: 16px; right: 16px; bottom: 0; height: 2px; border-radius: 1px; background: var(--amber); opacity: 0.55; transform-origin: 0 50%; transition: transform 1600ms var(--ease-in-out); }
+  /* The parcel card carries a small still from the package camera, inset like a photo. */
+  .card.with-still { height: 104px; padding-right: 10px; }
+  .card .still { position: relative; flex: none; margin-left: auto; width: 112px; height: 84px; border-radius: 9px; overflow: hidden; background: #1b1d21; }
+  .card .still img { display: block; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 500ms var(--ease-out); }
+  .card .still img.loaded { opacity: 1; }
+  .card .still::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 0 16px 2px rgba(0, 0, 0, 0.5); }
+
+  /* --- The evening dim: the screen falls to 40% over half a minute, barely noticed --------
+     Cards ranked above rain stay bright over it. The doorbell is above everything. */
+  #dim { position: absolute; inset: 0; z-index: 5; background: #000; opacity: 0; pointer-events: none; transition: opacity 30s var(--ease-in-out); }
+  body.dim #dim { opacity: 0.6; }
+  body.instant #dim, body.instant .swap > * { transition: none !important; }
+  .card.urgent { z-index: 6; }
+
+  /* --- Call mode: calm while a video call is on --------------------------------------
+     The photos, the goals (their titles name clients), the portfolio and the house's line
+     fade away; the clock, the decisions number and the cards ranked above rain stay. */
+  .tile, .swap, #markets { transition: opacity 1200ms var(--ease-in-out); }
+  body.call .tile, body.call .swap, body.call #markets, body.call #house-line { opacity: 0; }
+
+  /* --- Doorbell takeover: fades in fast, out slower ----------------------------------- */
+  /* The right-hand side goes black and the camera shows in the middle of where the tiles
+     were, at its own 4:3 (1152 x 864, a multiple of 16 each way, as the encoder sends it),
+     with rounded corners. The clock, decisions and goals on the left stay in sight, and
+     nothing is written over the picture (Chris, 1 December 2026). */
+  #takeover {
+    position: absolute; left: 680px; right: 0; top: 0; bottom: 0; z-index: 10; background: #000;
+    opacity: 0; visibility: hidden; transition: opacity 600ms ease-in-out, visibility 0s linear 600ms;
+  }
+  #takeover.on { opacity: 1; visibility: visible; transition: opacity 220ms ease-out, visibility 0s; }
+  /* Back to front: the standby still, the full-rate MJPEG stream, the decoded door video.
+     The video fades in over them from its first frame, so the picture never goes black. */
+  #takeover video, #takeover img { position: absolute; left: 12px; top: 108px; width: 1152px; height: 864px; border-radius: 22px; object-fit: cover; display: none; }
+  #takeover video { opacity: 0; transition: opacity 300ms ease-out; }
+  #takeover video.shown { opacity: 1; }
+  #waiting { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; font-size: 34px; font-weight: 400; color: var(--quiet); display: none; }
+  #takeover.waiting #waiting { display: block; }
+  /* --- AirPlay mirroring: full screen, or in the corner during a doorbell visit ---------
+     A phone's mirrored screen (airplay.js) covers everything while it plays, when the phone
+     is held landscape. Held portrait it fills the right-hand column of tiles instead, which
+     holds only photos (the house sits top left), so the clock, the figures and the house stay
+     in view. When the door camera comes up it glides small into the bottom-right corner of the
+     door camera's picture, picture-in-picture (Chris, 2 December 2026), and glides back afterwards. Only the
+     picture moves: the sound plays on from UxPlay, unchanged. */
+  #airplay {
+    position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; z-index: 11; background: #000; overflow: hidden;
+    border-radius: 0; opacity: 0; visibility: hidden;
+    --move: left 650ms var(--ease-in-out), top 650ms var(--ease-in-out), width 650ms var(--ease-in-out), height 650ms var(--ease-in-out), border-radius 650ms var(--ease-in-out);
+    transition: var(--move), opacity 200ms ease-out, visibility 0s linear 200ms;
+  }
+  #airplay.shown { opacity: 1; visibility: visible; transition: var(--move), opacity 200ms ease-out, visibility 0s; }
+  /* The right-hand column of #right: 1160 px wide less the 24 px gap, halved. */
+  #airplay.portrait { left: 1280px; top: var(--m); width: 568px; height: calc(1080px - 2 * var(--m) - var(--strip, 0px)); border-radius: 22px; }
+  /* Picture-in-picture inside the door camera's box (which ends at 1844, 972), 40 px in from
+     its corner: 480 x 270 for a landscape picture, 222 x 480 for a portrait one. */
+  #airplay.aside { left: 1324px; top: 662px; width: 480px; height: 270px; border-radius: 18px; box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6); }
+  /* Upright, the box takes the picture's own shape (--aspect, width over height, airplay.js). */
+  #airplay.aside.portrait { left: calc(1804px - 480px * var(--aspect, 0.5)); top: 452px; width: calc(480px * var(--aspect, 0.5)); height: 480px; }
+  #airplay video { width: 100%; height: 100%; object-fit: contain; display: block; }
+</style>
+</head>
+<body>
+<div id="screen">
+  <aside id="left">
+    <div class="clock">
+      <div>
+        <div class="time" id="time">--:--</div>
+        <div class="date" id="date">&nbsp;</div>
+      </div>
+      <div id="office" aria-label="Office">
+        <div class="q" data-key="temperature"><div class="n"><span class="v">–</span></div><div class="l">Office</div></div>
+        <div class="q" data-key="heater"><div class="n"><span class="v">–</span></div><div class="l">Heater</div></div>
+        <div class="q" data-key="humidity"><div class="n"><span class="v">–</span></div><div class="l">Humidity</div></div>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="lead">
+        <div class="stat" id="decisions"><div class="num"><span class="v">–</span></div><div class="label">Decisions waiting</div></div>
+        <div id="factory" aria-label="Factory">
+          <div class="q" data-key="needsMe"><div class="n"><span class="v">–</span></div><div class="l">Needs me</div></div>
+          <div class="q" data-key="stuck"><div class="n"><span class="v">–</span></div><div class="l">Stuck</div></div>
+        </div>
+      </div>
+      <div class="swap">
+        <section id="goals" aria-label="Goals"></section>
+        <div class="stat" id="done" aria-hidden="true"><div class="num"><span class="v">–</span></div><div class="label">Done today</div></div>
+      </div>
+      <div class="stat" id="flow">
+        <table>
+          <colgroup><col class="name"><col class="fig"><col class="fig"></colgroup>
+          <thead><tr><th class="title">Factory</th><th>Today</th><th>7 days</th></tr></thead>
+          <tbody>
+            <tr><th>Lead time</th><td data-w="today" data-k="leadTime"><span class="v">–</span></td><td data-w="week" data-k="leadTime"><span class="v">–</span></td></tr>
+            <tr><th>Merged</th><td data-w="today" data-k="merged"><span class="v">–</span></td><td data-w="week" data-k="merged"><span class="v">–</span></td></tr>
+          </tbody>
+        </table>
+        <div class="warning"><span class="v"></span></div>
+      </div>
+      <div class="stat" id="markets">
+        <table>
+          <colgroup><col class="name"><col class="fig"><col class="fig"><col class="fig"></colgroup>
+          <thead><tr><th class="title">Portfolio</th><th class="day">Today</th><th>Week</th><th>All time</th></tr></thead>
+          <tbody><tr class="total" data-name="Total"><th>Total</th></tr></tbody>
+        </table>
+        <div class="movers"><span class="v"></span></div>
+      </div>
+    </div>
+  </aside>
+  <div id="marks"></div>
+  <main id="right">
+    <section id="house">
+      <div class="art">
+        <div id="sky"></div>
+        <div id="clouds"></div>
+        <div id="scene"></div>
+        <div id="precip"></div>
+      </div>
+      <div id="house-line" class="empty"><span class="v"></span></div>
+    </section>
+    <section id="photos">
+      <div class="tile"><div class="layer"><img class="bg" alt=""><img class="fg" alt=""><img class="fg2" alt=""></div><div class="layer"><img class="bg" alt=""><img class="fg" alt=""><img class="fg2" alt=""></div></div>
+      <div class="tile"><div class="layer"><img class="bg" alt=""><img class="fg" alt=""><img class="fg2" alt=""></div><div class="layer"><img class="bg" alt=""><img class="fg" alt=""><img class="fg2" alt=""></div></div>
+      <div class="tile"><div class="layer"><img class="bg" alt=""><img class="fg" alt=""><img class="fg2" alt=""></div><div class="layer"><img class="bg" alt=""><img class="fg" alt=""><img class="fg2" alt=""></div></div>
+    </section>
+  </main>
+  <div id="exceptions"></div>
+  <div id="dim"></div>
+  <div id="airplay"><video id="airplay-video" muted playsinline></video></div>
+  <div id="takeover">
+    <img id="cam-img" alt="">
+    <img id="cam-live" alt="">
+    <video id="cam-video" muted playsinline></video>
+    <div id="waiting">Waiting for camera</div>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

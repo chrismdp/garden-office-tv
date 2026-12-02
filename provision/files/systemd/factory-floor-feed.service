@@ -1,0 +1,38 @@
+[Unit]
+Description=Factory Floor feed (world page, Home Assistant, See It Done and GitHub relay, 127.0.0.1 only)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# A throwaway user with no home and no write access outside its state directory.
+DynamicUser=yes
+# systemd reads these root-only files (mode 600) before dropping to the service user.
+# Missing files are fine: the feed then shows sample data and "home offline".
+EnvironmentFile=-/etc/factory-floor/ha.env
+EnvironmentFile=-/etc/factory-floor/sid.env
+EnvironmentFile=-/etc/factory-floor/github.env
+EnvironmentFile=-/etc/factory-floor/home.env
+Environment=FEED_PORT=4180
+StateDirectory=factory-floor
+ExecStart=/usr/bin/node /opt/factory-floor/feed/server.js
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+MemoryMax=192M
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

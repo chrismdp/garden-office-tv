@@ -1,0 +1,36 @@
+[Unit]
+Description=Factory Floor door video decoder (go2rtc, 127.0.0.1 only; decodes only during a takeover)
+After=network-online.target factory-floor-feed.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# A throwaway user with no home and no write access anywhere. go2rtc reads its config and
+# starts ffmpeg (the only program its config may run) while the page shows the door video.
+DynamicUser=yes
+ExecStart=/usr/local/bin/go2rtc -config /opt/factory-floor/door/go2rtc.yaml
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+# ffmpeg decoding 1600x1200 H.265 and the GPU's buffers.
+MemoryMax=512M
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectHome=yes
+# Only the GPU's render node, for the H.264 encoder.
+DevicePolicy=closed
+DeviceAllow=/dev/dri/renderD128 rw
+SupplementaryGroups=render
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+# pion (go2rtc's WebRTC) lists the network interfaces over netlink.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

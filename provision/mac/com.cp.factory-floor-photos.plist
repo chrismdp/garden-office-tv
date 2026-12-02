@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Chris's photos for the Factory Floor's picture frame: daily at 04:10 and once at load.
+     install-photos-agent.sh fills in __HOME__ and installs this as a user LaunchAgent. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.cp.factory-floor-photos</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/.local/share/factory-floor/FactoryFloorPhotos.app/Contents/MacOS/FactoryFloorPhotos</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>4</integer>
+    <key>Minute</key>
+    <integer>10</integer>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/factory-floor-photos.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/factory-floor-photos.out.log</string>
+</dict>
+</plist>

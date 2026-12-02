@@ -1,0 +1,23 @@
+#!/bin/bash
+# Runs as root (factory-floor-watchdog.service): every 5 seconds, asks the feed whether the
+# screen's page has stopped sending heartbeats, and restarts the kiosk when the feed says so.
+# The feed holds the timing (lib/watchdog.js): 60 seconds of silence after the page has
+# loaded once (or 120 seconds with no heartbeat at all since the feed started, while the
+# kiosk runs: the feed restarted under a page that had already died), longer waits when
+# restarts do not help, never during a doorbell takeover.
+# While the feed is down nothing happens: the page says "Feed offline" and systemd restarts
+# the feed.
+set -u
+
+while sleep 5; do
+  kiosk=false
+  systemctl is-active --quiet kiosk.service && kiosk=true
+  answer="$(curl -sS --max-time 4 -X POST -H 'Content-Type: application/json' \
+    --data "{\"kiosk\":$kiosk}" http://127.0.0.1:4180/api/watchdog 2>/dev/null)" || continue
+  case "$answer" in
+    *'"restart":true'*)
+      echo "restarting kiosk.service: the screen's page has stopped sending heartbeats"
+      systemctl restart kiosk.service || echo "kiosk.service did not restart"
+      ;;
+  esac
+done

@@ -1,0 +1,18 @@
+[Unit]
+Description=Factory Floor: restart the kiosk when the screen's page stops sending heartbeats
+After=factory-floor-feed.service kiosk.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Root, to restart kiosk.service. It only talks to the feed on 127.0.0.1.
+ExecStart=/usr/local/bin/factory-floor-watchdog
+Restart=always
+RestartSec=5
+MemoryMax=32M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

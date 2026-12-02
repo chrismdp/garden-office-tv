@@ -1,0 +1,51 @@
+# go2rtc for the front-door video and the AirPlay picture, run by factory-floor-door.service.
+# Everything listens on 127.0.0.1 only. Nothing decodes the door until the page asks for the
+# door video during a takeover, and everything stops when it closes the video.
+#
+#   door_camera  The camera's H.265, from Home Assistant over WebRTC. go2rtc asks for it at the
+#                feed's WHEP route; the feed holds the Home Assistant token and answers only
+#                while the takeover shows.
+#   door         ffmpeg decodes that (in software: the Haswell GPU has no H.265 decoder) and
+#                encodes H.264 on the GPU (VA-API), at 1152x864, the size the TV shows it
+#                (a multiple of 16 each way, so the encoder pads nothing: padded rows can show
+#                as a green edge).
+#                The page receives it over WebRTC, asking through the feed.
+#   airplay      A phone's mirrored screen. UxPlay publishes it here over RTSP while a phone
+#                mirrors (factory-floor-airplay, -vrtp), already H.264 from the GPU; the feed
+#                asks /api/streams whether it is publishing, and the page plays it over WebRTC.
+#   cast         A cast's picture (a YouTube video), from UxPlay through a local relay that stays
+#                connected between casts (factory-floor-airplay); the feed watches its bytes.
+api:
+  listen: "127.0.0.1:1984"
+  allow_paths: [/api/webrtc, /api/streams]
+rtsp:
+  listen: "127.0.0.1:8554"
+webrtc:
+  # The page's side: a UDP port on 127.0.0.1. pion leaves loopback addresses out of its
+  # candidates unless told, and then cannot answer the page's checks.
+  listen: "127.0.0.1:8555/udp"
+  filters:
+    loopback: true
+  ice_servers: []
+srtp:
+  listen: ""
+rtmp:
+  listen: ""
+exec:
+  allow_paths: [ffmpeg]
+streams:
+  airplay:
+  cast:
+  door_camera: webrtc:http://127.0.0.1:4180/api/door/whep
+  door: >-
+    exec:ffmpeg -hide_banner -v error -nostdin
+    -init_hw_device vaapi=gpu:/dev/dri/renderD128 -filter_hw_device gpu
+    -flags low_delay -thread_type slice -rtsp_transport tcp -timeout 5000000
+    -i rtsp://127.0.0.1:8554/door_camera?video
+    -an -vf format=nv12,hwupload,scale_vaapi=w=1152:h=864
+    -c:v h264_vaapi -bf 0 -g 20 -async_depth 1 -b:v 5M -maxrate 6M
+    -rtsp_transport tcp -f rtsp {output}#killsignal=15#killtimeout=2
+log:
+  format: text
+  time: ""
+  level: info

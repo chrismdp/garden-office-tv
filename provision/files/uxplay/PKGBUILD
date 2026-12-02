@@ -1,0 +1,39 @@
+# UxPlay from upstream at a pinned commit, packaged for chris-mini. The AUR package is 1.73.7,
+# which can't play a YouTube cast: see provision/files/bin/factory-floor-airplay. Three patches:
+# one lets -vs be a whole pipeline for a cast's picture, so it can go to the page instead of a
+# window; one stamps each mirrored frame as it arrives, so -vrtp's stream can be paced; one
+# stops UxPlay crashing when a phone goes straight from a cast back to mirroring.
+pkgname=uxplay
+epoch=1
+pkgver=1.74
+pkgrel=4
+_commit=dcbeb072d537521037d9a3f99e9ce00cf0a93b71
+pkgdesc="AirPlay mirroring and casting receiver"
+arch=(x86_64)
+url="https://github.com/FDH2/UxPlay"
+license=(GPL-3.0-or-later)
+depends=(avahi libplist openssl gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav)
+makedepends=(cmake git)
+source=("UxPlay::git+https://github.com/FDH2/UxPlay.git#commit=$_commit"
+        playbin-videosink-bin.patch
+        mirror-timestamps.patch
+        cast-stop-to-mirror.patch)
+sha256sums=(SKIP
+            5d729f86a8f4b3ade874d4b20a59a56fa9f8f5d9565152269e51d865fe66d23c
+            707223efd17b850cf0fea4b440625045ef5671c663c2632719f95249a42e2160
+            334ba26ed6795078071aea02642f3fc5cb4754086d9ad6bb65db8f2795c62981)
+
+prepare() {
+  patch -d UxPlay -p1 < playbin-videosink-bin.patch
+  patch -d UxPlay -p1 < mirror-timestamps.patch
+  patch -d UxPlay -p1 < cast-stop-to-mirror.patch
+}
+
+build() {
+  cmake -B build -S UxPlay -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

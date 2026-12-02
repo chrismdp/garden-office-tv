@@ -1,0 +1,26 @@
+--- a/renderers/video_renderer.c
++++ b/renderers/video_renderer.c
+@@ -197,6 +197,23 @@
+ 
+ GstElement *make_video_sink(const char *videosink, const char *videosink_options) {
+     /* used to build a videosink for playbin, using the user-specified string "videosink" */ 
++    if (strchr(videosink_options, '!')) {
++        /* Factory Floor: a whole pipeline description ("a ! b ! c") becomes a bin with a
++           ghost sink pad, so a cast's picture can be sent on rather than shown in a window. */
++        gchar *description = g_strconcat(videosink, videosink_options, NULL);
++        GError *error = NULL;
++        GstElement *bin = gst_parse_bin_from_description(description, TRUE, &error);
++        if (error) {
++            g_printerr("playbin_videosink \"%s\": %s\n", description, error->message);
++            g_clear_error(&error);
++            if (bin) {
++                gst_object_unref(bin);
++                bin = NULL;
++            }
++        }
++        g_free(description);
++        return bin;
++    }
+     GstElement *video_sink = gst_element_factory_make(videosink, "videosink");
+     if (!video_sink) {
+         return NULL;

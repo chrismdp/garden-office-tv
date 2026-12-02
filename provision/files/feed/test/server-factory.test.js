@@ -1,0 +1,309 @@
+// The build factory on the feed: the queues read from GitHub on the 60-second poll and the flow
+// table every 15 minutes, the samples without a token, the last good figures kept through a
+// failure (logged once, stale after five minutes for the queues and 30 for the flow), the stuck
+// card from live figures only, the control limits from the hourly samples in
+// factory-history.json, and the queue warning line.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { startFeed } from "../server.js";
+import { FIGURES } from "../lib/factory.js";
+import { startFakeGithub, LIVE_COUNTS, Q, pull, closedIssue, mergedPull } from "./fake-github.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const webRoot = path.resolve(here, "../../web");
+
+function state(port) {
+  return new Promise((resolve, reject) => {
+    http.get({ host: "127.0.0.1", port, path: "/api/state", headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+      let data = "";
+      res.on("data", (c) => { data += c; });
+      res.on("end", () => resolve(JSON.parse(data)));
+    }).on("error", reject);
+  });
+}
+
+const M = 60_000;
+const H = 60 * M;
+const NONE_OVER = Object.fromEntries(FIGURES.map((k) => [k, false]));
+const T0 = Date.parse("2026-12-01T10:00:00Z");
+const flowAsks = (gh) => gh.requests.filter((r) => r.params.q?.includes("is:closed") && r.params.page === "1").length;
+const github = (gh, extra = {}) => ({ GITHUB_TOKEN: "gh-token", GITHUB_API_URL: gh.url, ...extra });
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "factory-flow-"));
+// 24 hourly samples ending an hour before T0, every figure from `values`.
+const seeded = (values) => Array.from({ length: 24 }, (_, i) => ({
+  t: T0 - (24 - i) * H, new: 0, refining: 0, ready: 0, building: 0, inReview: 0, needsMe: 0, leadTime: 5 * H, ...values,
+}));
+
+test("with a GitHub token the feed shows Needs me, Stuck, the queues and the flow table, and raises the stuck card", async () => {
+  const gh = await startFakeGithub({
+    counts: { ...LIVE_COUNTS, [Q.stuck]: 3 },
+    stuckTitle: "Goals migration fails on the live database",
+    pulls: [pull("build/233-goals"), pull("build/240-queues"), pull("tidy-readme")],
+    closed: [closedIssue("2026-12-01T09:00:00Z", 5), closedIssue("2026-11-28T09:00:00Z", 55)],
+    merged: [mergedPull("2026-12-01T08:00:00Z"), mergedPull("2026-11-30T08:00:00Z"), mergedPull("2026-11-29T08:00:00Z")],
+  });
+  const logs = [];
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => T0 });
+  try {
+    const s = await state(feed.port);
+    assert.deepEqual(s.factory, {
+      source: "live", stale: false, ready: true,
+      needsMe: 1, stuck: 3, stuckReason: "Goals migration fails on the live database",
+      queues: { new: 4, refining: 5, ready: 8, building: 3, inReview: 2 },
+      over: NONE_OVER,
+      warning: "",
+      flow: {
+        stale: false, ready: true,
+        today: { leadTime: "5 h", merged: 1 },
+        week: { leadTime: "30 h", merged: 3 },
+      },
+    });
+    assert.deepEqual(s.exceptions, [
+      { id: "factory", rank: 12, text: "Factory stuck · Goals migration fails on the live database", why: "+2 more stuck", urgent: false },
+    ]);
+    assert.ok(logs.some((l) => l.includes("github configured")), "the start says GitHub is configured");
+  } finally {
+    await feed.close();
+    await gh.close();
+  }
+});
+
+test("the flow table is read every 15 minutes, not every minute", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS, closed: [closedIssue("2026-12-01T09:00:00Z", 5)] });
+  let t = T0;
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: () => {}, now: () => t });
+  try {
+    assert.equal(flowAsks(gh), 1, "asked once at the start");
+    for (let i = 1; i < 15; i++) { t = T0 + i * M; await feed.poll(); }
+    assert.equal(flowAsks(gh), 1, "not again within the 15 minutes");
+    assert.equal(gh.requests.filter((r) => r.params.q === Q.ready).length, 15, "the queues every minute");
+    t = T0 + 15 * M;
+    await feed.poll();
+    assert.equal(flowAsks(gh), 2, "again at 15 minutes");
+  } finally {
+    await feed.close();
+    await gh.close();
+  }
+});
+
+test("a failed GitHub poll keeps the last figures, is logged once, goes stale after five minutes and takes the card down", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS, stuckTitle: "Stuck one", pulls: [pull("build/1")] });
+  let t = T0;
+  const logs = [];
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => t });
+  try {
+    const good = (await state(feed.port)).factory;
+    assert.equal(good.stuck, 1);
+    gh.failWith = 403; // rate limited
+    t += 60_000;
+    await feed.poll();
+    t += 60_000;
+    await feed.poll();
+    let s = await state(feed.port);
+    assert.deepEqual(s.factory, good, "the last good figures stay up");
+    assert.equal(s.exceptions.length, 1, "still fresh: the card stays");
+    const failures = logs.filter((l) => l.startsWith("github:") && l.includes("HTTP 403"));
+    assert.equal(failures.length, 1, "the failure is logged once");
+    t += 5 * 60_000;
+    s = await state(feed.port);
+    assert.equal(s.factory.stale, true, "stale after five minutes without a good poll");
+    assert.equal(s.factory.needsMe, 1);
+    assert.deepEqual(s.exceptions, [], "stale figures raise no card");
+    gh.failWith = null;
+    await feed.poll();
+    s = await state(feed.port);
+    assert.equal(s.factory.stale, false);
+    assert.ok(logs.includes("github: reachable again"));
+  } finally {
+    await feed.close();
+    await gh.close();
+  }
+});
+
+test("a failed flow read keeps the last flow figures, is logged once, and goes stale after 30 minutes", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS, closed: [closedIssue("2026-12-01T09:00:00Z", 5)] });
+  let t = T0;
+  const logs = [];
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => t });
+  try {
+    const good = (await state(feed.port)).factory.flow;
+    assert.equal(good.today.leadTime, "5 h");
+    // The flow's searches fail; the queues' keep working.
+    gh.failListsWith = 502;
+    t = T0 + 15 * M;
+    await feed.poll();
+    t = T0 + 30 * M;
+    await feed.poll();
+    let s = await state(feed.port);
+    assert.deepEqual(s.factory.flow, good, "the last good flow stays up, not yet stale");
+    assert.equal(s.factory.stale, false);
+    const failures = logs.filter((l) => l.startsWith("github flow:"));
+    assert.equal(failures.length, 1, "the failure is logged once");
+    t = T0 + 31 * M;
+    await feed.poll();
+    s = await state(feed.port);
+    assert.equal(s.factory.flow.stale, true, "stale after 30 minutes without a good read");
+    assert.equal(s.factory.flow.today.leadTime, "5 h");
+    gh.failListsWith = null;
+    gh.closed = [];
+    t = T0 + 45 * M;
+    await feed.poll();
+    s = await state(feed.port);
+    assert.equal(s.factory.flow.stale, false);
+    assert.equal(s.factory.flow.today.leadTime, null, "no closes today: nothing");
+    assert.ok(logs.includes("github flow: reachable again"));
+  } finally {
+    await feed.close();
+    await gh.close();
+  }
+});
+
+test("before the first good GitHub poll there are no figures", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS });
+  gh.failWith = 500;
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: () => {} });
+  try {
+    assert.deepEqual((await state(feed.port)).factory, { source: "live", stale: false, ready: false, flow: { stale: false, ready: false } });
+  } finally {
+    await feed.close();
+    await gh.close();
+  }
+});
+
+test("without a GitHub token the factory and the flow are samples, which raise no card, no red and no warning", async () => {
+  const logs = [];
+  const stateDir = tempDir();
+  const t0 = T0;
+  let t = t0;
+  const feed = await startFeed({ env: {}, port: 0, webRoot, stateDir, log: (l) => logs.push(l), now: () => t });
+  try {
+    for (let i = 1; i <= 30; i++) { t = t0 + i * H; await feed.poll(); }
+    const s = await state(feed.port);
+    assert.equal(s.factory.source, "sample");
+    assert.equal(s.factory.ready, true);
+    assert.equal(s.factory.stale, false);
+    assert.ok(s.factory.stuck > 0 && s.factory.needsMe > 0);
+    assert.equal(s.factory.flow.ready, true);
+    assert.equal(typeof s.factory.flow.week.leadTime, "string");
+    assert.deepEqual(s.factory.over, NONE_OVER);
+    assert.equal(s.factory.warning, "");
+    assert.deepEqual(s.exceptions, []);
+    assert.equal(fs.existsSync(path.join(stateDir, "factory-history.json")), false, "samples are never sampled");
+    assert.ok(logs.some((l) => l.includes("github not configured")));
+  } finally {
+    await feed.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+// --- The control limits and the warning line: an hourly sample of the live figures ----------
+
+test("a figure is over its control limit from the 24th hourly sample, and the samples survive a feed restart", async () => {
+  const stateDir = tempDir();
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS, pulls: [pull("build/1"), pull("build/2")], closed: [closedIssue("2026-12-01T09:00:00Z", 5)] });
+  let t = T0;
+  const env = github(gh);
+  let feed = await startFeed({ env, port: 0, webRoot, stateDir, log: () => {}, now: () => t });
+  try {
+    for (let i = 1; i <= 22; i++) { t = T0 + i * H; await feed.poll(); } // 23 samples
+    gh.counts = { ...LIVE_COUNTS, [Q.ready]: 20 };
+    t += 30 * M;
+    await feed.poll(); // within the hour: no sample
+    let s = await state(feed.port);
+    assert.deepEqual(s.factory.over, NONE_OVER, "23 samples: no limit yet");
+    assert.equal(s.factory.warning, "");
+    gh.counts = LIVE_COUNTS;
+    t = T0 + 23 * H;
+    await feed.poll(); // the 24th, every one the same
+    assert.deepEqual((await state(feed.port)).factory.over, NONE_OVER, "at the limit is not over");
+    await feed.close();
+
+    const saved = JSON.parse(fs.readFileSync(path.join(stateDir, "factory-history.json"), "utf8"));
+    assert.equal(saved.length, 24);
+    assert.deepEqual(saved[23], { t: T0 + 23 * H, new: 4, refining: 5, ready: 8, building: 3, inReview: 2, needsMe: 1, leadTime: 5 * H });
+
+    gh.counts = { ...LIVE_COUNTS, [Q.ready]: 14, [Q.assignedPulls]: 2 };
+    t += 10 * M;
+    feed = await startFeed({ env, port: 0, webRoot, stateDir, log: () => {}, now: () => t });
+    s = await state(feed.port);
+    assert.deepEqual(s.factory.over, { ...NONE_OVER, ready: true, needsMe: true }, "the samples were read back at start");
+    assert.equal(s.factory.warning, "Ready piling up · 14, usually 8");
+
+    gh.failWith = 500;
+    t += 6 * M;
+    await feed.poll();
+    s = await state(feed.port);
+    assert.equal(s.factory.stale, true);
+    assert.deepEqual(s.factory.over, NONE_OVER, "stale figures are never over");
+    assert.equal(s.factory.warning, "", "and stale figures give no warning");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, "factory-history.json"), "utf8")).length, 24, "a failed poll is not sampled");
+  } finally {
+    await feed.close();
+    await gh.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("the warning names up to two stages over their limits, biggest excess first; the 7-day lead time turns red over its own", async () => {
+  const stateDir = tempDir();
+  // Every sample the same, so each limit is its usual: new 2, refining 5, ready 8, building 1,
+  // in review 1, needs me 1, and a 5-hour lead time.
+  fs.writeFileSync(path.join(stateDir, "factory-history.json"), JSON.stringify(seeded({ new: 2, refining: 5, ready: 8, building: 1, inReview: 1, needsMe: 1 })));
+  const gh = await startFakeGithub({
+    counts: { ...LIVE_COUNTS, [Q.new]: 4, [Q.building]: 6 },
+    pulls: [pull("build/1"), pull("build/2"), pull("build/3"), pull("build/4")],
+    closed: [closedIssue("2026-11-30T09:00:00Z", 9)],
+  });
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, stateDir, log: () => {}, now: () => T0 });
+  try {
+    const s = await state(feed.port);
+    // Over by: building 5, in review 3, new 2. The third is left out.
+    assert.deepEqual(s.factory.over, { ...NONE_OVER, new: true, building: true, inReview: true, leadTime: true });
+    assert.equal(s.factory.flow.week.leadTime, "9 h", "a 9-hour week against a steady 5 hours");
+    assert.equal(s.factory.warning, "Building piling up · 6, usually 1 · In review piling up · 4, usually 1");
+  } finally {
+    await feed.close();
+    await gh.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("an old history file does not crash the feed: the unchanged searches keep their samples, the rest restart", async () => {
+  const stateDir = tempDir();
+  const old = Array.from({ length: 24 }, (_, i) => ({ t: T0 - (24 - i) * H, needsMe: 0, refining: 30, readyToBuild: 8, building: 3, inReview: 2, stuck: 0 }));
+  fs.writeFileSync(path.join(stateDir, "factory-history.json"), JSON.stringify(old));
+  const gh = await startFakeGithub({ counts: { ...LIVE_COUNTS, [Q.ready]: 9 }, pulls: [pull("build/1"), pull("build/2")] });
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, stateDir, log: () => {}, now: () => T0 });
+  try {
+    const s = await state(feed.port);
+    assert.deepEqual(s.factory.over, { ...NONE_OVER, ready: true }, "ready keeps its old samples; needs me and refining have none yet");
+    assert.equal(s.factory.warning, "Ready piling up · 9, usually 8");
+    const saved = JSON.parse(fs.readFileSync(path.join(stateDir, "factory-history.json"), "utf8"));
+    assert.equal(saved.length, 25);
+    assert.deepEqual(saved[0], { t: old[0].t, ready: 8, building: 3, inReview: 2 }, "written back in the new shape");
+  } finally {
+    await feed.close();
+    await gh.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("a broken history file starts afresh", async () => {
+  const stateDir = tempDir();
+  fs.writeFileSync(path.join(stateDir, "factory-history.json"), "{ not json");
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS });
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, stateDir, log: () => {}, now: () => T0 });
+  try {
+    assert.deepEqual((await state(feed.port)).factory.over, NONE_OVER);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, "factory-history.json"), "utf8")).length, 1);
+  } finally {
+    await feed.close();
+    await gh.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});

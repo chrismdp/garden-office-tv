@@ -1,0 +1,93 @@
+#!/bin/bash
+# Runs UxPlay (AirPlay mirroring receiver) as a client of the cage compositor.
+set -eu
+
+: "${XDG_RUNTIME_DIR:?}"
+
+# cage creates its Wayland socket (wayland-0, or the next free number) shortly after boot
+# and again after every restart. Wait for it, then use it.
+socket=""
+for _ in $(seq 120); do
+  for candidate in "$XDG_RUNTIME_DIR"/wayland-[0-9]*; do
+    case "$candidate" in
+      *.lock) continue ;;
+    esac
+    if [ -S "$candidate" ]; then
+      socket="${candidate##*/}"
+      break 2
+    fi
+  done
+  sleep 1
+done
+
+if [ -z "$socket" ]; then
+  echo "no Wayland socket in $XDG_RUNTIME_DIR after 120 seconds" >&2
+  exit 1
+fi
+
+export WAYLAND_DISPLAY="$socket"
+
+# Full software volume on the default sink (the TV, see the wireplumber rule); the TV remote sets the level.
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0 >/dev/null 2>&1 || true
+
+# UxPlay 1.74 stops at start-up when no system language is set.
+export LANG=en_GB.UTF-8
+
+# -hls takes video cast from an app (YouTube) as well as screen mirroring; without it a cast
+# arrives as audio only. A YouTube cast starts with a seek to the phone's position. GStreamer's
+# playbin2 ("-hls 2") deadlocks on that seek whenever the playlist carries its audio separately,
+# as YouTube's does, so this uses playbin3 (plain -hls). YouTube's playlist mixes H.264 in MPEG-TS
+# with VP9 in MP4; after the seek playbin3 was handed TS data in its MP4 reader and stopped, so
+# -custom offers only H.264. It also caps it at 720p: where one of YouTube's TS segments joins the
+# next, the decoder sometimes loses a reference frame and smears the picture until the next
+# scene cut, 4 times a minute at 1080p and once at 720p (1 December 2026, UxPlay 1.74 and
+# GStreamer 1.28.9). No -fs: cage
+# already makes every window fill the screen, and 1.73.7 crashed with -fs and -hls.
+# Decode the cast's H.264 on the GPU: vah264dec, ranked above the software avdec_h264. It takes
+# uxplay from about 50% of a core to 6%, removes the late frames, and Chris saw far less
+# smearing at the segment joins (2 December 2026).
+export GST_PLUGIN_FEATURE_RANK=vah264dec:MAX
+
+# A mirrored screen goes to the page, not to a window: -vrtp hands the phone's H.264 to
+# go2rtc's "airplay" stream, and the page plays it full screen, or in the right-hand column
+# when the phone is held portrait, and moves it aside for the door. UxPlay builds
+# "appsrc ! queue ! h264parse ! rtph264pay <this>"; our patch stamps each frame as it arrives
+# (mirror-timestamps.patch), which -vrtp otherwise leaves unstamped, so the picture is paced
+# as the phone sent it. The phone sends a full frame only when mirroring starts or the screen
+# changes a lot, and the page joins after that, so the GPU decodes and re-encodes it at the
+# phone's own size (no scaling: the page fits it) with a full frame at least every 30 frames.
+# i965 is left out of GStreamer's VA encoders unless GST_VA_ALL_DRIVERS is set. The leaky
+# queue drops frames rather than ever holding UxPlay up if go2rtc is slow.
+export GST_VA_ALL_DRIVERS=1
+mirror="config-interval=-1 ! rtph264depay ! h264parse ! vah264dec"
+mirror+=" ! vah264enc key-int-max=30 bitrate=8000 ! h264parse config-interval=-1"
+mirror+=" ! queue leaky=downstream max-size-buffers=0 max-size-bytes=0 max-size-time=500000000"
+# When mirroring stops (and when the phone switches to a YouTube cast) UxPlay stops this
+# pipeline on the thread that answers the phone. rtspclientsink then waits for go2rtc to answer
+# its TEARDOWN, which it never does, for 15 s, so the phone gave up or stalled; tcp-timeout
+# caps the wait at 1 s, and publishing is unaffected (2 December 2026).
+mirror+=" ! rtspclientsink location=rtsp://127.0.0.1:8554/airplay protocols=tcp latency=0 tcp-timeout=1000000"
+
+# A cast (a YouTube video) goes to the page too, so it gets the same layout and door
+# picture-in-picture as a mirrored screen. UxPlay plays a cast with GStreamer's playbin, which
+# pauses and seeks as it buffers, and rtspclientsink cannot follow that (go2rtc answers no
+# PAUSE). So the cast's picture (-vs, a whole pipeline with our patch) is re-encoded and sent
+# as RTP to a local UDP port, which never waits on anything, and a relay that runs for as long
+# as UxPlay does publishes it to go2rtc's "cast" stream. The relay stays connected between
+# casts; the feed tells a cast is playing by its picture still arriving. Paced by playbin's
+# clock (udpsink syncs), with a full frame every 30.
+cast="vah264enc key-int-max=30 bitrate=6000 ! h264parse ! rtph264pay config-interval=-1 pt=96"
+cast+=" ! udpsink host=127.0.0.1 port=5602"
+(
+  while true; do
+    gst-launch-1.0 -q udpsrc address=127.0.0.1 port=5602 \
+      caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H264,payload=96" \
+      ! rtpjitterbuffer latency=100 ! rtph264depay ! h264parse config-interval=-1 \
+      ! rtspclientsink location=rtsp://127.0.0.1:8554/cast protocols=tcp latency=0 tcp-timeout=1000000 \
+      || true
+    sleep 1
+  done
+) &
+
+# Line-buffered, so the journal has each line when it happens rather than in blocks.
+exec stdbuf -oL -eL /usr/bin/uxplay -n "Garden Office TV" -nh -vs "$cast" -vrtp "$mirror" -hls -custom "AVC:720;HEVC:0;VP9:0;AV1:0"

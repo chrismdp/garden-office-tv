@@ -1,0 +1,363 @@
+// The See It Done build factory, read straight from GitHub: the exact searches and headers
+// sent, the counts read, the build/ branch filter on open pull requests, the stuck issue's
+// title, the flow table's lead time and merges (London days, UTC fetches, pages), the control
+// limits, the history migration and the queue warning line.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  fetchFactory, fetchFlow, flowWindows, leadTimeText, recordFactorySample, migrateFactoryHistory,
+  factoryLimits, factoryOver, factoryWarning, FIGURES, STAGES,
+} from "../lib/factory.js";
+import { factoryFixture, flowFixture } from "../lib/fixture.js";
+import { startFakeGithub, LIVE_COUNTS, Q, pull, closedIssue, mergedPull } from "./fake-github.js";
+
+const TOKEN = "github-test-token";
+const H = 60 * 60_000;
+const DAY = 24 * H;
+
+const sentHeaders = (r) => {
+  assert.equal(r.headers.accept, "application/vnd.github+json");
+  assert.equal(r.headers["x-github-api-version"], "2022-11-28");
+  assert.equal(r.headers["user-agent"], "factory-floor");
+  assert.equal(r.headers.authorization, `Bearer ${TOKEN}`);
+};
+
+test("fetchFactory sends the seven searches and the pull request list, with GitHub's headers and the token", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS, pulls: [pull("build/233-x")] });
+  try {
+    await fetchFactory(gh.url, TOKEN);
+    const searches = gh.requests.filter((r) => r.path === "/search/issues");
+    assert.deepEqual(searches.map((r) => r.params.q).sort(), Object.values(Q).sort());
+    assert.ok(!searches.some((r) => r.params.q.includes("review-requested")), "review requests are no longer asked");
+    for (const r of searches) {
+      const stuck = r.params.q === Q.stuck;
+      assert.deepEqual(r.params, { q: r.params.q, per_page: "1", ...(stuck ? { sort: "created", order: "asc" } : {}) }, r.params.q);
+    }
+    const lists = gh.requests.filter((r) => r.path === "/repos/chrismdp/seeitdone/pulls");
+    assert.equal(lists.length, 1);
+    assert.deepEqual(lists[0].params, { state: "open", per_page: "100" });
+    assert.equal(gh.requests.length, 8, "nothing else is asked");
+    gh.requests.forEach(sentHeaders);
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFactory reads the five stages, needs me (assigned issues and pull requests) and the oldest stuck issue's title", async () => {
+  const gh = await startFakeGithub({
+    counts: { ...LIVE_COUNTS, [Q.assignedIssues]: 4, [Q.assignedPulls]: 3 },
+    stuckTitle: "Deploy keeps failing on the migration",
+    pulls: [pull("build/233-goals"), pull("build/240-queues"), pull("fix-readme"), pull("chris/build/x"), pull("builder")],
+  });
+  try {
+    assert.deepEqual(await fetchFactory(gh.url, TOKEN), {
+      needsMe: 7, stuck: 1, stuckReason: "Deploy keeps failing on the migration",
+      new: 4, refining: 5, ready: 8, building: 3, inReview: 2,
+    });
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFactory has no stuck reason when nothing is stuck", async () => {
+  const gh = await startFakeGithub({ counts: { ...LIVE_COUNTS, [Q.stuck]: 0 }, pulls: [] });
+  try {
+    const f = await fetchFactory(gh.url, TOKEN);
+    assert.equal(f.inReview, 0);
+    assert.equal(f.stuck, 0);
+    assert.equal(f.stuckReason, null);
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFactory fails on an HTTP error or a rate limit, naming the status and never the token", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS });
+  try {
+    for (const status of [401, 403, 429, 500]) {
+      gh.failWith = status;
+      await assert.rejects(fetchFactory(gh.url, TOKEN), (err) => {
+        assert.match(err.message, new RegExp(`HTTP ${status}`));
+        assert.ok(!err.message.includes(TOKEN));
+        return true;
+      });
+    }
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFactory fails when GitHub cannot be reached or answers without a count", async () => {
+  await assert.rejects(fetchFactory("http://127.0.0.1:9", TOKEN), /GitHub/);
+  const noCount = async (url) => ({ ok: true, status: 200, json: async () => (String(url).includes("/pulls") ? [] : { items: [] }) });
+  await assert.rejects(fetchFactory("https://api.github.test", TOKEN, noCount), /no total_count/);
+});
+
+test("the sample factory has every stage, something stuck with a reason, and something waiting on Chris", () => {
+  const f = factoryFixture();
+  for (const k of [...STAGES, "needsMe", "stuck"]) assert.ok(Number.isInteger(f[k]), k);
+  assert.ok(f.needsMe > 0 && f.stuck > 0);
+  assert.equal(typeof f.stuckReason, "string");
+});
+
+// --- The flow table: lead time and merges, today (London) and the last 7 days ---------------
+
+test("flowWindows: today starts at midnight London time, in winter and in summer; 7 days is 7 x 24 hours", () => {
+  const winter = flowWindows(new Date("2026-12-01T12:00:00Z"));
+  assert.equal(new Date(winter.today).toISOString(), "2026-12-01T00:00:00.000Z");
+  assert.equal(new Date(winter.week).toISOString(), "2026-11-24T12:00:00.000Z");
+  assert.equal(winter.since, "2026-11-24", "the UTC date of the earlier start");
+  const summer = flowWindows(new Date("2026-07-15T08:00:00Z"));
+  assert.equal(new Date(summer.today).toISOString(), "2026-07-14T23:00:00.000Z", "midnight BST is 23:00 UTC the day before");
+  assert.equal(summer.since, "2026-07-08");
+  const justAfter = flowWindows(new Date("2026-07-14T23:10:00Z"));
+  assert.equal(new Date(justAfter.today).toISOString(), "2026-07-14T23:00:00.000Z", "ten past midnight in London, still the 14th in UTC");
+  const clocksBack = flowWindows(new Date("2026-10-25T12:00:00Z")); // the day the clocks go back
+  assert.equal(new Date(clocksBack.today).toISOString(), "2026-10-24T23:00:00.000Z");
+});
+
+test("fetchFlow asks for issues closed as completed and pull requests merged since the earlier window's UTC date, 100 a page", async () => {
+  const now = new Date("2026-12-01T12:00:00Z");
+  const gh = await startFakeGithub();
+  try {
+    assert.deepEqual(await fetchFlow(gh.url, TOKEN, now), {
+      today: { leadTimeMs: null, merged: 0 },
+      week: { leadTimeMs: null, merged: 0 },
+    });
+    const qs = gh.requests.map((r) => r.params);
+    assert.deepEqual(qs.sort((a, b) => a.q.localeCompare(b.q)), [
+      { q: "is:issue is:closed reason:completed closed:>=2026-11-24 repo:chrismdp/seeitdone", per_page: "100", page: "1" },
+      { q: "is:pr is:merged merged:>=2026-11-24 repo:chrismdp/seeitdone", per_page: "100", page: "1" },
+    ]);
+    gh.requests.forEach(sentHeaders);
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFlow: the median lead time and the merges in each window, filtered exactly by timestamp", async () => {
+  const now = new Date("2026-12-01T12:00:00Z");
+  const gh = await startFakeGithub({
+    closed: [
+      closedIssue("2026-12-01T09:00:00Z", 2), // today
+      closedIssue("2026-12-01T00:30:00Z", 6), // today
+      closedIssue("2026-11-30T23:30:00Z", 30), // yesterday: the week only
+      closedIssue("2026-11-24T13:00:00Z", 100), // inside the 7 days by an hour
+      closedIssue("2026-11-24T11:00:00Z", 500), // fetched (same UTC date), but outside the 7 days
+    ],
+    merged: [
+      mergedPull("2026-12-01T10:00:00Z"),
+      mergedPull("2026-11-28T10:00:00Z"),
+      mergedPull("2026-11-24T08:00:00Z"), // fetched, but outside the 7 days
+    ],
+  });
+  try {
+    assert.deepEqual(await fetchFlow(gh.url, TOKEN, now), {
+      today: { leadTimeMs: 4 * H, merged: 1 }, // the median of 2 h and 6 h
+      week: { leadTimeMs: 18 * H, merged: 2 }, // the median of 2, 6, 30 and 100 h
+    });
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFlow: in summer an issue closed just after London midnight is today's, one just before is not", async () => {
+  const now = new Date("2026-07-15T08:00:00Z");
+  const gh = await startFakeGithub({
+    closed: [closedIssue("2026-07-14T23:30:00Z", 3), closedIssue("2026-07-14T22:30:00Z", 50)],
+    merged: [mergedPull("2026-07-14T23:05:00Z"), mergedPull("2026-07-14T22:55:00Z")],
+  });
+  try {
+    const flow = await fetchFlow(gh.url, TOKEN, now);
+    assert.deepEqual(flow.today, { leadTimeMs: 3 * H, merged: 1 });
+    assert.deepEqual(flow.week, { leadTimeMs: (3 + 50) / 2 * H, merged: 2 });
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFlow reads every page of a long list", async () => {
+  const now = new Date("2026-12-01T12:00:00Z");
+  // 230 issues closed today, opened 1 to 230 minutes before: the median is 115.5 minutes.
+  const closed = Array.from({ length: 230 }, (_, i) => closedIssue("2026-12-01T10:00:00Z", (i + 1) / 60));
+  const merged = Array.from({ length: 101 }, () => mergedPull("2026-12-01T10:00:00Z"));
+  const gh = await startFakeGithub({ closed, merged });
+  try {
+    const flow = await fetchFlow(gh.url, TOKEN, now);
+    assert.equal(flow.today.leadTimeMs, 115.5 * 60_000);
+    assert.equal(flow.today.merged, 101);
+    const pages = (word) => gh.requests.filter((r) => r.params.q.includes(word)).map((r) => r.params.page);
+    assert.deepEqual(pages("is:closed"), ["1", "2", "3"]);
+    assert.deepEqual(pages("is:merged"), ["1", "2"]);
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFlow counts a merged pull request by its closing time when the merge time is missing", async () => {
+  const now = new Date("2026-12-01T12:00:00Z");
+  const gh = await startFakeGithub({ merged: [{ number: 1, closed_at: "2026-12-01T10:00:00Z", pull_request: {} }] });
+  try {
+    assert.equal((await fetchFlow(gh.url, TOKEN, now)).today.merged, 1);
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFlow fails on an HTTP error, naming the status and never the token", async () => {
+  const gh = await startFakeGithub();
+  gh.failWith = 403;
+  try {
+    await assert.rejects(fetchFlow(gh.url, TOKEN, new Date()), (err) => {
+      assert.match(err.message, /HTTP 403/);
+      assert.ok(!err.message.includes(TOKEN));
+      return true;
+    });
+  } finally {
+    await gh.close();
+  }
+});
+
+test("leadTimeText: minutes under an hour, hours under 48, then days to one decimal", () => {
+  const M = 60_000;
+  assert.equal(leadTimeText(40 * M), "40 m");
+  assert.equal(leadTimeText(20 * 1000), "0 m");
+  assert.equal(leadTimeText(59 * M), "59 m");
+  assert.equal(leadTimeText(59.7 * M), "1 h", "rounds up into the next unit");
+  assert.equal(leadTimeText(H), "1 h");
+  assert.equal(leadTimeText(5 * H + 20 * M), "5 h");
+  assert.equal(leadTimeText(47 * H), "47 h");
+  assert.equal(leadTimeText(47.8 * H), "2.0 d");
+  assert.equal(leadTimeText(48 * H), "2.0 d");
+  assert.equal(leadTimeText(2.3 * DAY), "2.3 d");
+  assert.equal(leadTimeText(null), null, "no closes: nothing to show");
+});
+
+test("the sample flow has both windows", () => {
+  const f = flowFixture();
+  for (const w of ["today", "week"]) {
+    assert.ok(Number.isFinite(f[w].leadTimeMs), w);
+    assert.ok(Number.isInteger(f[w].merged), w);
+  }
+});
+
+// --- The control limits: one sample an hour of the five stages, needs me and the 7-day lead time
+
+const now = new Date("2026-12-01T12:00:00Z");
+const figures = (n, extra = {}) => ({ ...Object.fromEntries(FIGURES.map((k) => [k, n])), ...extra });
+// One sample an hour up to now, oldest first: every figure 0 but ready, from the counts.
+const hourly = (counts, key = "ready") => counts.map((c, i) => ({ t: now.getTime() - (counts.length - 1 - i) * H, ...figures(0), [key]: c }));
+const allFalse = Object.fromEntries(FIGURES.map((k) => [k, false]));
+
+test("the sampled figures are the five stages, needs me and the 7-day lead time", () => {
+  assert.deepEqual(STAGES, ["new", "refining", "ready", "building", "inReview"]);
+  assert.deepEqual(FIGURES, ["new", "refining", "ready", "building", "inReview", "needsMe", "leadTime"]);
+});
+
+test("recordFactorySample keeps one sample of the figures an hour, for 14 days", () => {
+  const t0 = now.getTime();
+  let h = recordFactorySample([], t0, { ...figures(2), stuck: 1, stuckReason: "Something" });
+  assert.deepEqual(h, [{ t: t0, ...figures(2) }], "the sampled figures only, never stuck or its title");
+  assert.equal(recordFactorySample(h, t0 + 59 * 60_000, figures(4)), h, "within the hour: unchanged");
+  h = recordFactorySample(h, t0 + H, figures(4, { leadTime: null }));
+  assert.equal(h.length, 2);
+  assert.equal(h[1].leadTime, null, "no lead time is kept as none");
+  h = recordFactorySample(h, t0 + 14 * DAY + 30 * 60_000, figures(5));
+  assert.deepEqual(h.map((s) => s.needsMe), [4, 5], "the first sample, over 14 days old, is dropped");
+});
+
+test("factoryLimits is the mean plus three population standard deviations of the last 14 days", () => {
+  // Twelve 2s and twelve 4s: mean 3, standard deviation 1, limit 6.
+  const set = hourly([...Array(12).fill(2), ...Array(12).fill(4)]);
+  assert.deepEqual(factoryLimits(set, now).ready, { mean: 3, limit: 6 });
+  assert.deepEqual(factoryLimits(set, now).needsMe, { mean: 0, limit: 0 }, "all zero: the limit is 0");
+  // A sample over 14 days old does not count.
+  const ancient = { t: now.getTime() - 15 * DAY, ...figures(0), ready: 500 };
+  assert.equal(factoryLimits([ancient, ...set], now).ready.limit, 6);
+});
+
+test("factoryLimits has no limit until a figure has 24 samples in the window, and skips samples without it", () => {
+  assert.deepEqual(factoryLimits(hourly(Array(23).fill(3)), now), Object.fromEntries(FIGURES.map((k) => [k, null])));
+  assert.equal(factoryLimits(hourly(Array(24).fill(3)), now).ready.limit, 3);
+  const ancient = { t: now.getTime() - 15 * DAY, ...figures(3) };
+  assert.equal(factoryLimits([ancient, ...hourly(Array(23).fill(3))], now).ready, null, "an old sample does not make up the 24");
+  const noLead = hourly(Array(30).fill(3)).map((s, i) => ({ ...s, leadTime: i < 10 ? null : 5 * H }));
+  assert.equal(factoryLimits(noLead, now).leadTime, null, "20 samples with a lead time: no limit yet");
+});
+
+test("factoryOver: a figure is over only when strictly above its limit", () => {
+  const limits = factoryLimits(hourly([...Array(12).fill(2), ...Array(12).fill(4)]), now);
+  assert.equal(factoryOver(figures(0, { ready: 6 }), limits).ready, false, "at the limit");
+  assert.deepEqual(factoryOver(figures(0, { ready: 7 }), limits), { ...allFalse, ready: true });
+});
+
+test("factoryOver: when every sample is the same, any count above it is over; no limit or no figure is never over", () => {
+  const limits = factoryLimits(hourly(Array(24).fill(5)), now);
+  assert.equal(factoryOver(figures(0, { ready: 5 }), limits).ready, false);
+  assert.equal(factoryOver(figures(0, { ready: 6 }), limits).ready, true);
+  assert.equal(factoryOver(figures(1), limits).needsMe, true, "every needs-me sample 0: 1 is over");
+  assert.equal(factoryOver(figures(0, { leadTime: null }), limits).leadTime, false, "no lead time this week");
+  assert.deepEqual(factoryOver(figures(99), factoryLimits([], now)), allFalse);
+});
+
+test("factoryLimits: the 7-day lead time has its own limit", () => {
+  const set = hourly([...Array(12).fill(10 * H), ...Array(12).fill(14 * H)], "leadTime");
+  assert.deepEqual(factoryLimits(set, now).leadTime, { mean: 12 * H, limit: 18 * H });
+  assert.equal(factoryOver(figures(0, { leadTime: 19 * H }), factoryLimits(set, now)).leadTime, true);
+});
+
+// --- The history file: an old file never crashes the feed or gives a wrong limit -------------
+
+test("migrateFactoryHistory keeps the figures whose search is unchanged from an old file and drops the rest", () => {
+  const old = [
+    { t: 1, needsMe: 1, refining: 9, readyToBuild: 8, building: 3, inReview: 2, stuck: 1 },
+    { t: 2, needsMe: 0, refining: 7, readyToBuild: 6, building: 2, inReview: 1, stuck: 0 },
+  ];
+  assert.deepEqual(migrateFactoryHistory(old), [
+    { t: 1, ready: 8, building: 3, inReview: 2 },
+    { t: 2, ready: 6, building: 2, inReview: 1 },
+  ], "ready, building and in review are the same searches; needs me, refining and stuck changed or are not sampled");
+});
+
+test("migrateFactoryHistory keeps a new file as it is, dropping unknown figures and broken samples", () => {
+  const sample = { t: 5, ...figures(2), leadTime: 3 * H };
+  assert.deepEqual(migrateFactoryHistory([sample]), [sample]);
+  assert.deepEqual(migrateFactoryHistory([{ ...sample, surprise: 4 }]), [sample]);
+  assert.deepEqual(migrateFactoryHistory([null, 3, { t: "x", ready: 1 }, { ready: 2 }, sample]), [sample]);
+  assert.deepEqual(migrateFactoryHistory([{ t: 6, ready: "7", building: null }]), [{ t: 6, building: null }]);
+  for (const junk of [null, {}, "text", 42, { samples: [] }]) assert.deepEqual(migrateFactoryHistory(junk), [], String(junk));
+});
+
+test("an old history file gives limits only for the figures it carried over", () => {
+  const old = hourly(Array(24).fill(4)).map((s) => ({ t: s.t, needsMe: 0, refining: 9, readyToBuild: 4, building: 3, inReview: 2, stuck: 0 }));
+  const limits = factoryLimits(migrateFactoryHistory(old), now);
+  assert.equal(limits.ready.limit, 4);
+  assert.equal(limits.building.limit, 3);
+  assert.equal(limits.refining, null, "refining's search changed: no limit from the old samples");
+  assert.equal(limits.needsMe, null);
+  assert.equal(limits.new, null);
+});
+
+// --- The queue warning line ------------------------------------------------------------------
+
+test("factoryWarning: a stage over its limit, with its count and its usual (the rounded mean)", () => {
+  // Ready: twelve 7s and twelve 9s, mean 8, limit 11.
+  const limits = factoryLimits(hourly([...Array(12).fill(7), ...Array(12).fill(9)]), now);
+  assert.equal(factoryWarning(figures(0, { ready: 14 }), limits), "Ready piling up · 14, usually 8");
+  assert.equal(factoryWarning(figures(0, { ready: 11 }), limits), "", "at the limit: nothing");
+  assert.equal(factoryWarning(figures(0), factoryLimits([], now)), "", "no limits: nothing");
+});
+
+test("factoryWarning: two or more over, biggest excess first, at most two, on one line", () => {
+  const t = (i) => now.getTime() - (23 - i) * H;
+  // new: mean 2.5, limit 4; refining: mean 3, limit 6; building: limit 1; in review: limit 2.
+  const set = Array.from({ length: 24 }, (_, i) => ({
+    t: t(i), ...figures(0), new: i % 2 ? 3 : 2, refining: i % 2 ? 4 : 2, building: 1, inReview: 2, needsMe: 0,
+  }));
+  const limits = factoryLimits(set, now);
+  const over = figures(0, { new: 5, refining: 12, building: 4, inReview: 2, needsMe: 9, leadTime: null });
+  // Excess: refining 6, building 3, new 1. Needs me is over, but it is not a stage.
+  assert.equal(factoryWarning(over, limits), "Refining piling up · 12, usually 3 · Building piling up · 4, usually 1");
+  assert.equal(factoryWarning({ ...over, refining: 0, building: 0 }, limits), "New piling up · 5, usually 3", "2.5 rounds to 3");
+  assert.equal(factoryWarning(figures(0, { inReview: 3 }), limits), "In review piling up · 3, usually 2");
+});

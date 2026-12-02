@@ -1,0 +1,47 @@
+diff --git a/uxplay.cpp b/uxplay.cpp
+--- a/uxplay.cpp
++++ b/uxplay.cpp
+@@ -108,6 +108,7 @@ static bool video_sync = true;
+ static int64_t audio_delay_alac = 0;
+ static int64_t audio_delay_aac = 0;
+ static bool relaunch_video = false;
++static bool video_renderer_fresh = false; /* Factory Floor: see RESET_TYPE_HLS_SHUTDOWN */
+ static bool reset_loop = false;
+ static unsigned int open_connections= 0;
+ static std::string videosink = "autovideosink";
+@@ -2668,6 +2669,18 @@ extern "C" void video_reset(void *cls, reset_type_t type) {
+         LOGD("video_reset: type = HLS_Shutdown");
+         if (use_video) {
+             video_renderer_stop();
++            /* Factory Floor: a phone that stops a cast and goes straight back to mirroring
++               starts the mirror before the main loop has made the renderer again, while the
++               renderer is still the cast's (assertion !hls_video in
++               video_renderer_choose_codec_and_size). Make it again now, before the phone is
++               answered, as HLS_EOS does, and tell the main loop it is done. */
++            video_renderer_destroy();
++            video_renderer_init(render_logger, server_name.c_str(), videoflip, video_parser.c_str(), rtp_pipeline.c_str(),
++                                video_decoder.c_str(), video_converter.c_str(), videosink.c_str(),
++                                videosink_options.c_str(), fullscreen, video_sync, h265_support,
++                                render_coverart, playbin_version, NULL);
++            video_renderer_start();
++            video_renderer_fresh = true;
+         }
+         if (hls_support) {
+             url.erase();
+@@ -3815,7 +3828,15 @@ int main (int argc, char *argv[]) {
+         if (use_audio) {
+             audio_renderer_stop();
+         }
+-        if (use_video && (close_window || preserve_connections || full_video_reset)) {
++        if (use_video && video_renderer_fresh) {
++            /* Factory Floor: already made again when the cast stopped; the phone may be mirroring into it. */
++            video_renderer_fresh = false;
++            full_video_reset = false;
++            if (!preserve_connections) {
++                url.erase();
++                raop_remove_known_connections(raop);
++            }
++        } else if (use_video && (close_window || preserve_connections || full_video_reset)) {
+             video_renderer_destroy();
+             if (!preserve_connections) {
+                 url.erase();
