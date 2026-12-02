@@ -21,4 +21,4 @@ Provisioning and code for the office TV display on `chris-mini` (Late 2014 Mac m
 
 `origin` is the public repo https://github.com/chrismdp/garden-office-tv. Push `main` after each merge, so GitHub holds what chris-mini runs.
 
-It is public, so nothing personal goes in it: no tokens, household names, home addresses or network addresses, device serial numbers, money, or photos of the house, the family or the camera. The household's own values live outside the repo on the Mac, in `~/.config/factory-floor/` (README, "The house's own settings"); tests and the README use made-up ones.
+It is public, so nothing personal goes in it: no tokens, household names, home addresses or network addresses, device serial numbers, money, or photos of the house, the family or the camera. The household's own values live outside the repo on the Mac, in `~/.config/factory-floor/` (docs/getting-started.md, "The house's own settings"); tests and the README use made-up ones.

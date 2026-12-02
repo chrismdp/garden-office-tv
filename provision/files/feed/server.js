@@ -51,6 +51,10 @@ const POLL_MS = 60_000;
 const TICK_MS = 5000;
 const STILL_MAX = 4 * 1024 * 1024;
 const FORECAST_MS = 15 * 60_000;
+// The factory's queues on GitHub: read every 5 minutes, stale after 15 without a good read, so
+// the feed stays well inside the search limit Chris's account shares with the build factory.
+const FACTORY_MS = 5 * 60_000;
+const FACTORY_STALE_MS = 15 * 60_000;
 // The factory's flow table: read every 15 minutes, stale after 30 without a good read.
 const FLOW_MS = 15 * 60_000;
 const FLOW_STALE_MS = 30 * 60_000;
@@ -113,8 +117,10 @@ export async function startFeed({
   }
   // Chris's goals from See It Done: the last good list stays up, stale after five minutes.
   const goalsSource = createWorldSource({ startedAt: now() });
-  // The build factory's queues on GitHub: the last good figures stay up, stale after five minutes.
-  const factorySource = createWorldSource({ startedAt: now() });
+  // The build factory's queues on GitHub, read every 5 minutes: the last good figures stay up,
+  // stale after 15 minutes.
+  const factorySource = createWorldSource({ startedAt: now(), staleAfterMs: FACTORY_STALE_MS });
+  let factoryAskedAt = null;
   // Its flow, read every 15 minutes: the last good figures stay up, stale after 30 minutes.
   const flowSource = createWorldSource({ startedAt: now(), staleAfterMs: FLOW_STALE_MS });
   let flowAskedAt = null;
@@ -619,9 +625,12 @@ export async function startFeed({
   let lastSidError = null;
   async function poll() {
     const t = now();
-    // GitHub is asked alongside See It Done, and its answer awaited after the goals.
-    const factoryAsked = githubConfigured ? fetchFactory(githubUrl, env.GITHUB_TOKEN) : Promise.resolve(factoryFixture());
-    factoryAsked.catch(() => {}); // awaited below
+    // GitHub is asked alongside See It Done, and its answer awaited after the goals: the queues
+    // every 5 minutes, failures included, so a failing read is not retried every minute.
+    const factoryDue = factoryAskedAt == null || t - factoryAskedAt >= FACTORY_MS;
+    if (factoryDue) factoryAskedAt = t;
+    const factoryAsked = !factoryDue ? null : githubConfigured ? fetchFactory(githubUrl, env.GITHUB_TOKEN) : Promise.resolve(factoryFixture());
+    factoryAsked?.catch(() => {}); // awaited below
     // The flow every 15 minutes, failures included, so a failing read is not retried every minute.
     const flowDue = flowAskedAt == null || t - flowAskedAt >= FLOW_MS;
     if (flowDue) flowAskedAt = t;
@@ -662,7 +671,7 @@ export async function startFeed({
         if (flowSource.fail(err, t)) log(`github flow: ${err.message}; keeping the last flow figures`);
       }
     }
-    try {
+    if (factoryAsked) try {
       const figures = await factoryAsked;
       const failing = factorySource.view(t).error != null;
       factorySource.succeed(figures, t);
@@ -899,7 +908,7 @@ export async function startFeed({
         case "GET /camera.mjpeg":
           return proxyMjpeg(req, res, url.searchParams.get("interval"));
         case "POST /test/door": {
-          // Test hook for Chris: fake the door without Home Assistant. See README.
+          // Test hook for Chris: fake the door without Home Assistant. See docs/getting-started.md.
           const body = await readJson(req);
           const t = now();
           const events = {

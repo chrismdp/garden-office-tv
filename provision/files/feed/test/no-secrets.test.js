@@ -53,7 +53,9 @@ test("no token appears in anything the page can fetch or in the logs", async () 
   const sid = await fakeSeeItDone();
   const gh = await startFakeGithub({ counts: LIVE_COUNTS });
   const logs = [];
+  let t = Date.now();
   const feed = await startFeed({
+    now: () => t,
     env: {
       HA_URL: "http://127.0.0.1:9", // nothing listens: Home Assistant stays offline
       HA_TOKEN: HA_SECRET,
@@ -84,6 +86,7 @@ test("no token appears in anything the page can fetch or in the logs", async () 
     }
     // A failing GitHub poll logs its failure: that line names no token either.
     gh.failWith = 401;
+    t += 5 * 60_000; // the next GitHub read
     await feed.poll();
     const all = logs.join("\n");
     assert.ok(all.includes("github: "), "the GitHub failure was logged");

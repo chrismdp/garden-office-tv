@@ -1,6 +1,6 @@
-// The build factory on the feed: the queues read from GitHub on the 60-second poll and the flow
+// The build factory on the feed: the queues read from GitHub every 5 minutes and the flow
 // table every 15 minutes, the samples without a token, the last good figures kept through a
-// failure (logged once, stale after five minutes for the queues and 30 for the flow), the stuck
+// failure (logged once, stale after 15 minutes for the queues and 30 for the flow), the stuck
 // card from live figures only, the control limits from the hourly samples in
 // factory-history.json, and the queue warning line.
 import { test } from "node:test";
@@ -81,7 +81,7 @@ test("the flow table is read every 15 minutes, not every minute", async () => {
     assert.equal(flowAsks(gh), 1, "asked once at the start");
     for (let i = 1; i < 15; i++) { t = T0 + i * M; await feed.poll(); }
     assert.equal(flowAsks(gh), 1, "not again within the 15 minutes");
-    assert.equal(gh.requests.filter((r) => r.params.q === Q.ready).length, 15, "the queues every minute");
+    assert.equal(gh.requests.filter((r) => r.params.q === Q.ready).length, 3, "the queues every 5 minutes: at 0, 5 and 10");
     t = T0 + 15 * M;
     await feed.poll();
     assert.equal(flowAsks(gh), 2, "again at 15 minutes");
@@ -91,7 +91,29 @@ test("the flow table is read every 15 minutes, not every minute", async () => {
   }
 });
 
-test("a failed GitHub poll keeps the last figures, is logged once, goes stale after five minutes and takes the card down", async () => {
+test("the queues are read every 5 minutes, not every minute, failures included", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS });
+  let t = T0;
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: () => {}, now: () => t });
+  const asks = () => gh.requests.filter((r) => r.params.q === Q.ready).length;
+  try {
+    assert.equal(asks(), 1, "asked once at the start");
+    for (let i = 1; i < 5; i++) { t = T0 + i * M; await feed.poll(); }
+    assert.equal(asks(), 1, "not again within the 5 minutes");
+    gh.failWith = 403;
+    t = T0 + 5 * M;
+    await feed.poll();
+    assert.equal(asks(), 2, "again at 5 minutes");
+    t = T0 + 6 * M;
+    await feed.poll();
+    assert.equal(asks(), 2, "a failed read is not tried again the next minute");
+  } finally {
+    await feed.close();
+    await gh.close();
+  }
+});
+
+test("a failed GitHub poll keeps the last figures, is logged once, goes stale after 15 minutes and takes the card down", async () => {
   const gh = await startFakeGithub({ counts: LIVE_COUNTS, stuckTitle: "Stuck one", pulls: [pull("build/1")] });
   let t = T0;
   const logs = [];
@@ -100,21 +122,22 @@ test("a failed GitHub poll keeps the last figures, is logged once, goes stale af
     const good = (await state(feed.port)).factory;
     assert.equal(good.stuck, 1);
     gh.failWith = 403; // rate limited
-    t += 60_000;
+    t += 5 * 60_000;
     await feed.poll();
-    t += 60_000;
+    t += 5 * 60_000;
     await feed.poll();
     let s = await state(feed.port);
     assert.deepEqual(s.factory, good, "the last good figures stay up");
     assert.equal(s.exceptions.length, 1, "still fresh: the card stays");
     const failures = logs.filter((l) => l.startsWith("github:") && l.includes("HTTP 403"));
     assert.equal(failures.length, 1, "the failure is logged once");
-    t += 5 * 60_000;
+    t += 6 * 60_000;
     s = await state(feed.port);
-    assert.equal(s.factory.stale, true, "stale after five minutes without a good poll");
+    assert.equal(s.factory.stale, true, "stale after 15 minutes without a good poll");
     assert.equal(s.factory.needsMe, 1);
     assert.deepEqual(s.exceptions, [], "stale figures raise no card");
     gh.failWith = null;
+    t += 5 * 60_000;
     await feed.poll();
     s = await state(feed.port);
     assert.equal(s.factory.stale, false);
@@ -235,7 +258,7 @@ test("a figure is over its control limit from the 24th hourly sample, and the sa
     assert.equal(s.factory.warning, "Ready piling up · 14, usually 8");
 
     gh.failWith = 500;
-    t += 6 * M;
+    t += 16 * M;
     await feed.poll();
     s = await state(feed.port);
     assert.equal(s.factory.stale, true);
