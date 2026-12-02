@@ -12,9 +12,10 @@ README ("The facts file"). Sources, all read only:
 - agents_waiting: Claude Code sessions, on the VPS and on this Mac, whose own registry says
   they have been waiting for Chris (a permission prompt or a question) for 20 minutes or more.
 - builds_failed: GitHub Actions on Chris's own repos, through `gh`.
-- posts_hot: Chris's LinkedIn posts from the last 24 hours three standard deviations above his
-  usual for a post of that age, from Zernio (zernio_read.py runs on the VPS over `ssh vps`, at
-  most every 15 minutes; the answer is cached on this Mac). The rule is in posts_hot().
+- posts_hot: Chris's posts in their first 7 days three standard deviations above his other posts on
+  the same platform on the same day since posting, by reach, from Zernio (zernio_read.py runs on the
+  VPS over `ssh vps`: the last 7 days at most every 15 minutes, the last 60 every 6 hours; the
+  answers are cached on this Mac). The rule is in posts_hot().
 
 If the calendar cannot be read, nothing is written: the TV then marks the calendar stale. If
 GitHub or Zernio cannot be read, the file is written without builds or posts and the log says so.
@@ -27,6 +28,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from math import sqrt
 from statistics import median
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -48,14 +50,20 @@ BUILD_HOURS = 48
 
 POSTS_CACHE = os.path.expanduser('~/Library/Caches/factory-floor/posts.json')
 POSTS_EVERY = timedelta(minutes=15)
-POSTS_TIMEOUT = 30
-HOT_HOURS = 24
+POSTS_TIMEOUT = 120
+# Every post's reach by day for the last 60 days, for what is usual: Zernio gives one post's days
+# per request, so this longer read runs every 6 hours, and the 15-minute one reads the last 7 days.
+HISTORY_CACHE = os.path.expanduser('~/Library/Caches/factory-floor/posts-history.json')
+HISTORY_EVERY = timedelta(hours=6)
+HISTORY_TIMEOUT = 600
+HOT_DAYS = 7
+MIN_PEERS = 5
+# How far each platform's posts reach, by the measure Zernio has for it: Bluesky gives no view counts,
+# so there it is likes, reposts and replies.
+REACH = {'linkedin': 'impressions', 'twitter': 'impressions', 'youtube': 'views', 'bluesky': 'engagement'}
 HOT_SIGMAS = 3
 ROBUST_SIGMA = 1.4826
-SETTLED_DAYS = 2
 BASELINE_DAYS = 60
-# Zernio's post ages, as (up to this many hours old, name), for the share-of-final figures.
-AGES = ((6, '0-6h'), (12, '6-12h'), (24, '12-24h'), (48, '1-2d'))
 
 VIDEO = re.compile(r'zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|microsoft teams|\bzoom\b',
                    re.I)
@@ -255,48 +263,67 @@ def builds_failed(runs_by_repo, now):
     return [b for _, b in out]
 
 
+def robust_bar(values):
+    """The median of the values, and the median plus three robust standard deviations.
+
+    The standard deviation is the median distance from the median times 1.4826, which is one standard
+    deviation for normally spread numbers, so a few big posts cannot raise the bar the way they would
+    raise an ordinary one. Counts spread at least as much as chance alone would spread them (the
+    square root of the median), so posts that nearly all get 1 like still have a bar above 1.
+    """
+    middle = median(values)
+    spread = max(ROBUST_SIGMA * median(abs(v - middle) for v in values), sqrt(middle))
+    return middle, middle + HOT_SIGMAS * spread
+
+
 def posts_hot(reading, now):
-    """Posts from the last 24 hours three standard deviations above Chris's usual for their age.
+    """Posts in their first 7 days three robust standard deviations above Chris's other posts on the
+    same platform on the same day since posting, by reach (REACH).
 
-    His engagement is lopsided (most posts get about 10, a few get 40 to 60), so the spread is
-    measured robustly, where one big post cannot raise the bar:
-
-    - usual final engagement: the median engagement of his posts published 2 to 60 days ago (by
-      2 days Zernio sees his posts at about 98% of their final engagement);
-    - spread: the median distance of those posts from that median, times 1.4826, which is one
-      standard deviation for normally spread numbers;
-    - bar: the median plus three of those, times the share of its final engagement a post of his
-      has reached by the post's age (Zernio's own figure per age bucket: 0-6h, 6-12h, 12-24h).
-
-    So with a median of 10, a median distance of 3 and 50% reached in the first 6 hours, a 3-hour-old
-    post is usually at 5 and is hot from (10 + 3 x 4.45) x 50% = 11.7. With no settled posts, a median
-    of 0, or no figure for the post's age, nothing is hot. Hottest first, by engagement over usual.
+    A post is on day 0 on the (UTC) day it went out, day 1 the next, and so on. Zernio keeps each
+    post's reach at the end of each day, so a LinkedIn post on day 2 now is compared with where his
+    other LinkedIn posts from the last 60 days stood at the end of their day 2. Its reach now is a part
+    day, so a post is hot only once it is already past what others had by the end of that day. With
+    fewer than MIN_PEERS finished days to compare, or a median of 0, nothing is hot. Hottest first,
+    by reach over the bar.
     """
     if not reading:
         return []
-    dated = [(parse({'dateTime': p['published']}), p) for p in reading.get('posts') or []]
-    settled = [p['engagement'] for at, p in dated
-               if timedelta(days=SETTLED_DAYS) <= now - at <= timedelta(days=BASELINE_DAYS)]
-    if not settled or median(settled) <= 0:
-        return []
-    final = median(settled)
-    sigma = ROBUST_SIGMA * median(abs(e - final) for e in settled)
-    bar = final + HOT_SIGMAS * sigma
-    share = reading.get('age_share') or {}
+    today = now.astimezone(timezone.utc).date()
+    dated = [(parse({'dateTime': p['published']}).astimezone(timezone.utc).date(), p)
+             for p in reading.get('posts') or [] if p.get('platform') in REACH]
     out = []
-    for at, p in dated:
-        age = now - at
-        if not timedelta(0) <= age < timedelta(hours=HOT_HOURS):
+    for published, p in dated:
+        day = (today - published).days
+        if not 0 <= day < HOT_DAYS or not isinstance(p.get('reach'), (int, float)):
             continue
-        bucket = next(name for hours, name in AGES if age < timedelta(hours=hours))
-        if not share.get(bucket):
+        others = [(q.get('days') or {}).get((start + timedelta(days=day)).isoformat())
+                  for start, q in dated
+                  if q is not p and q['platform'] == p['platform'] and start + timedelta(days=day) < today
+                  and (today - start).days <= BASELINE_DAYS]
+        others = [v for v in others if isinstance(v, (int, float))]
+        if len(others) < MIN_PEERS:
             continue
-        usual = round(final * share[bucket] / 100, 1)
-        if usual > 0 and p['engagement'] >= bar * share[bucket] / 100:
-            out.append((p['engagement'] / usual, {'title': p['title'], 'since': iso(at),
-                                                   'engagement': p['engagement'], 'usual': usual}))
+        usual, bar = robust_bar(others)
+        if usual > 0 and p['reach'] >= bar:
+            out.append((p['reach'] / bar, {'title': p['title'], 'since': iso(parse({'dateTime': p['published']})),
+                                           'platform': p['platform'], 'metric': REACH[p['platform']],
+                                           'reach': p['reach'], 'usual': usual}))
     out.sort(key=lambda pair: pair[0], reverse=True)
     return [p for _, p in out]
+
+
+def merge_posts(history, recent):
+    """The recent reading, with each post's earlier days from the longer, less frequent one."""
+    if recent is None:
+        return None
+    if not history:
+        return recent
+    posts = {p['id']: p for p in history.get('posts') or []}
+    for p in recent.get('posts') or []:
+        before = posts.get(p['id'], {}).get('days') or {}
+        posts[p['id']] = dict(p, days={**before, **(p.get('days') or {})})
+    return {'posts': list(posts.values())}
 
 
 def build_facts(now, events, sessions, runs_by_repo, posts_reading=None):
@@ -318,23 +345,24 @@ def read_vps():
     return json.loads(out)
 
 
-def fetch_posts(now):
-    """Zernio's answer from the VPS, where the key lives (zernio_read.py)."""
+def fetch_posts(days, timeout=POSTS_TIMEOUT):
+    """Zernio's answer from the VPS, where the key lives (zernio_read.py), with each day's reach for
+    posts from the last `days` days."""
     with open(os.path.join(HERE, 'zernio_read.py'), 'rb') as script:
-        out = subprocess.run(SSH + ['vps', 'source ~/.secret_env 2>/dev/null; python3 -'],
-                             stdin=script, check=True, capture_output=True, timeout=POSTS_TIMEOUT).stdout
+        out = subprocess.run(SSH + ['vps', f'source ~/.secret_env 2>/dev/null; python3 - {int(days)}'],
+                             stdin=script, check=True, capture_output=True, timeout=timeout).stdout
     return json.loads(out)
 
 
-def read_posts(now, cache=POSTS_CACHE, fetch=fetch_posts):
-    """Zernio's reading, asked for at most every 15 minutes, failures included; and any log note."""
+def read_posts(now, cache=POSTS_CACHE, fetch=lambda now: fetch_posts(HOT_DAYS), every=POSTS_EVERY):
+    """Zernio's reading, asked for at most once per `every`, failures included; and any log note."""
     try:
         with open(cache) as f:
             saved = json.load(f)
         checked = datetime.fromisoformat(saved['checked_at'])
     except (OSError, ValueError, KeyError, TypeError):
         saved, checked = None, None
-    if saved is None or not timedelta(0) <= now - checked < POSTS_EVERY:
+    if saved is None or not timedelta(0) <= now - checked < every:
         try:
             saved = {'checked_at': iso(now), 'reading': fetch(now), 'error': None}
         except Exception as error:  # Zernio down or slow: no posts this time, and say so in the log
@@ -385,7 +413,10 @@ def main():
         runs = read_runs(now)
     except Exception as error:  # GitHub down: still write the calendar, and say so in the log
         runs, notes = None, [f'builds unknown ({type(error).__name__})']
-    posts, post_notes = read_posts(now)
+    history, _ = read_posts(now, HISTORY_CACHE, lambda now: fetch_posts(BASELINE_DAYS, HISTORY_TIMEOUT),
+                            HISTORY_EVERY)
+    recent, post_notes = read_posts(now)
+    posts = merge_posts(history, recent)
     facts = build_facts(now, vps['events'], vps['sessions'] + read_sessions(), runs, posts)
     notes += post_notes
     write(facts)

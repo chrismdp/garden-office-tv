@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Read Chris's recent LinkedIn posts and how his posts usually age, from Zernio, for facts.py.
+"""Read Chris's recent posts on each platform, with each one's reach now and at the end of
+each day, from Zernio, for facts.py.
 
-facts.py sends this file to the VPS over `ssh vps python3 -` (at most every 15 minutes) and reads
-one JSON object back:
+facts.py sends this file to the VPS over `ssh vps python3 - DAYS` and reads one JSON object back:
 
-    {"posts": [{"title", "published", "engagement"}], "age_share": {"0-6h": 48.4, ...}}
+    {"posts": [{"id", "platform", "title", "published", "reach", "days": {"2026-11-29": 400, ...}}]}
 
-`posts` is every post on his LinkedIn account(s) in Zernio published in the last 60 days, with its
-engagement now (Zernio's `engagement` metric: reactions, comments, shares and saves). Only the
-first words of each post leave the VPS. `age_share` is Zernio's own content-decay figure for those
-posts: by each age (0-6h, 6-12h, 12-24h, 1-2d, ...) the average share of its final engagement a
-post had reached, in percent.
+Reach is the platform's own measure in REACH: impressions on LinkedIn and X, views on YouTube, and on
+Bluesky, which gives no view counts, its engagement (likes, reposts, replies and quotes). `days`
+holds the reach at the end of each (UTC) day since the post went out. facts.py asks for the last 7
+days every 15 minutes and the last 60 every 6 hours, since Zernio gives one post's days per
+request. Only the first words of each post leave the VPS.
 
 Read only: GET requests, nothing else. The key is ZERNIO_API_KEY in the VPS environment and goes
 nowhere but Zernio's Authorization header. Written for Python 3.9 and later.
@@ -21,13 +21,16 @@ import os
 import sys
 import urllib.parse
 import urllib.request
+import time
 from datetime import datetime, timedelta, timezone
 
 API = 'https://zernio.com/api/v1/'
 TIMEOUT = 8
-DAYS = 60
 TITLE_WORDS = 8
 MAX_PAGES = 10
+METRICS = 'impressions,views,engagement'
+REACH = {'linkedin': 'impressions', 'twitter': 'impressions', 'youtube': 'views', 'bluesky': 'engagement'}
+PAUSE = 0.3  # seconds between one post's daily numbers and the next, inside Zernio's rate limit
 
 
 class ZernioError(Exception):
@@ -55,31 +58,36 @@ def title_of(content):
     return ' '.join(words[:TITLE_WORDS]) + ('…' if len(words) > TITLE_WORDS else '')
 
 
-def read_linkedin(get, now):
-    """His LinkedIn posts of the last 60 days, trimmed, and Zernio's share-of-final by post age."""
-    accounts = [a['_id'] for a in get('accounts', {}).get('accounts', []) if a.get('platform') == 'linkedin']
+def read_platforms(get, now, days, sleep=time.sleep):
+    """His posts of the last `days` days on each platform in REACH, trimmed, with their reach now and
+    at the end of each day."""
+    accounts = [a['_id'] for a in get('accounts', {}).get('accounts', []) if a.get('platform') in REACH]
     if not accounts:
-        return {'posts': [], 'age_share': {}}
-    scope = ','.join(accounts)
-    since = (now.astimezone(timezone.utc) - timedelta(days=DAYS)).date().isoformat()
-    params = {'accountId': scope, 'fromDate': since, 'metrics': 'engagement', 'include': 'post', 'limit': 100}
+        return {'posts': []}
+    since = (now.astimezone(timezone.utc) - timedelta(days=days)).date().isoformat()
+    params = {'accountId': ','.join(accounts), 'fromDate': since, 'metrics': METRICS, 'include': 'post',
+              'limit': 100}
     posts, cursor = [], None
     for _ in range(MAX_PAGES):
         page = get('metrics/posts', dict(params, cursor=cursor) if cursor else params)
         for row in page.get('data', []):
-            engagement = (row.get('metrics') or {}).get('engagement')
-            if row.get('publishedAt') and isinstance(engagement, (int, float)):
-                posts.append({'title': title_of((row.get('post') or {}).get('content')),
-                              'published': row['publishedAt'], 'engagement': engagement})
+            platform = row.get('platform')
+            reach = (row.get('metrics') or {}).get(REACH.get(platform))
+            if row.get('publishedAt') and isinstance(reach, (int, float)):
+                posts.append({'id': row.get('externalPostId') or row.get('postId'), 'platform': platform,
+                              'title': title_of((row.get('post') or {}).get('content')),
+                              'published': row['publishedAt'], 'reach': reach})
         pagination = page.get('pagination') or {}
         cursor = pagination.get('nextCursor')
         if not (pagination.get('hasMore') and cursor):
             break
-    ages = get('metrics/posts', {'accountId': scope, 'fromDate': since, 'groupBy': 'postAge'})
-    age_share = {row['postAge']: (row.get('metrics') or {}).get('engagementShareOfFinal')
-                 for row in ages.get('data', []) if row.get('postAge')}
-    return {'posts': posts, 'age_share': {k: v for k, v in age_share.items() if isinstance(v, (int, float))}}
+    for p in posts:
+        sleep(PAUSE)  # one post's days per request, one at a time, inside Zernio's rate limit
+        answer = get('metrics/posts', {'postId': p['id'], 'granularity': 'day', 'metrics': METRICS})
+        p['days'] = {d['date']: (d.get('metrics') or {}).get(REACH[p['platform']])
+                     for d in answer.get('data', []) if d.get('date')}
+    return {'posts': posts}
 
 
 if __name__ == '__main__':
-    json.dump(read_linkedin(get, datetime.now(timezone.utc)), sys.stdout)
+    json.dump(read_platforms(get, datetime.now(timezone.utc), int(sys.argv[1])), sys.stdout)

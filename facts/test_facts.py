@@ -5,11 +5,12 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from facts import (agents_waiting, build_facts, builds_failed, meeting_kind, meetings, posts_hot, read_posts,
+from facts import (agents_waiting, build_facts, builds_failed, meeting_kind, meetings, merge_posts, posts_hot,
+                   read_posts,
                    talks_away, with_whom)
 import facts
 from vps_read import read_sessions, trim_event
-from zernio_read import read_linkedin, title_of
+from zernio_read import read_platforms, title_of
 
 LONDON = ZoneInfo('Europe/London')
 NOW = datetime(2026, 11, 30, 9, 0, tzinfo=LONDON)  # a Monday morning
@@ -324,64 +325,116 @@ class BuildFacts(unittest.TestCase):
         self.assertNotIn('uid-', text)
 
 
-AGE_SHARE = {'0-6h': 50.0, '6-12h': 70.0, '12-24h': 80.0, '1-2d': 90.0, '2-7d': 98.0, '7-30d': 100.0,
-             '30d+': 100.0}
+def post(published, series, title='A post', platform='linkedin', post_id=None):
+    """A post published at the given UTC time, with its reach at the end of each of its first days, in
+    order; its reach now is its last day's."""
+    day = published.date()
+    return {'id': post_id or f'{platform}-{title}-{published:%m%d%H}', 'platform': platform, 'title': title,
+            'published': published.strftime('%Y-%m-%dT%H:%M:%S.000Z'), 'reach': series[-1],
+            'days': {(day + timedelta(days=k)).isoformat(): r for k, r in enumerate(series)}}
 
 
-def post(hours_ago, engagement, title='A post'):
-    published = (NOW - timedelta(hours=hours_ago)).astimezone(timezone.utc)
-    return {'title': title, 'published': published.strftime('%Y-%m-%dT%H:%M:%S.000Z'), 'engagement': engagement}
+UTC_NOW = NOW.astimezone(timezone.utc)
+TODAY_NOON = UTC_NOW.replace(hour=12, minute=0)
+THIS_MORNING = UTC_NOW - timedelta(hours=3)
+YESTERDAY_NOON = TODAY_NOON - timedelta(days=1)
 
 
-def reading(*recent):
-    """Five settled posts from the last 60 days, and the recent ones given.
+def peers(firsts=(100, 200, 300, 400, 5000), platform='linkedin'):
+    """Five posts from 10 to 14 days ago, at noon, each growing by its first day's reach a day.
 
-    Their median is 10 and their median distance from it is 3, so the robust standard deviation is
-    3 x 1.4826 = 4.45 and a post is hot from 10 + 3 x 4.45 = 23.3, times the share of that a post
-    has reached by its age.
+    On their first day their reach has a median of 300 and a median distance from it of 100, so a
+    robust standard deviation of 100 x 1.4826 = 148.3 and a bar of 300 + 3 x 148.3 = 744.8. On their
+    second day everything doubles: a median of 600 and a bar of 1489.6.
     """
-    past = [post(24 * days, e, title=f'old {days}') for days, e in ((3, 4), (5, 7), (10, 10), (20, 13), (59, 40))]
-    return {'posts': list(recent) + past, 'age_share': dict(AGE_SHARE)}
+    return [post(TODAY_NOON - timedelta(days=10 + n), [r * (k + 1) for k in range(10)], title=f'old {n}',
+                 platform=platform) for n, r in enumerate(firsts)]
+
+
+def reading(*recent, past=None):
+    return {'posts': list(recent) + (peers() if past is None else past)}
 
 
 class PostsHot(unittest.TestCase):
-    def test_a_post_three_robust_sigma_above_the_median_for_its_age_is_hot(self):
-        # 3 hours old, 50% of the final: hot from 23.3 x 50% = 11.7. Usual is the median times 50%.
-        out = posts_hot(reading(post(3, 12, title='Most AI pilots fail')), NOW)
+    def test_a_post_three_robust_sigma_above_others_on_the_same_day_is_hot(self):
+        out = posts_hot(reading(post(THIS_MORNING, [745], title='Most AI pilots fail')), NOW)
         self.assertEqual(out, [{'title': 'Most AI pilots fail', 'since': '2026-11-30T06:00:00+00:00',
-                                'engagement': 12, 'usual': 5.0}])
-        self.assertEqual(posts_hot(reading(post(3, 11)), NOW), [])
+                                'platform': 'linkedin', 'metric': 'impressions', 'reach': 745, 'usual': 300}])
+        self.assertEqual(posts_hot(reading(post(THIS_MORNING, [744])), NOW), [])
 
-    def test_the_bar_follows_the_post_age(self):
-        # 8 hours old, 70% of the final: hot from 23.3 x 70% = 16.3.
-        self.assertEqual(posts_hot(reading(post(8, 16)), NOW), [])
-        self.assertEqual([p['usual'] for p in posts_hot(reading(post(8, 17)), NOW)], [7.0])
+    def test_a_post_is_compared_with_others_on_the_same_day_since_posting(self):
+        # Yesterday's post is on its second day: a bar of 1489.6.
+        self.assertEqual(posts_hot(reading(post(YESTERDAY_NOON, [700, 1489])), NOW), [])
+        out = posts_hot(reading(post(YESTERDAY_NOON, [700, 1490])), NOW)
+        self.assertEqual([(p['reach'], p['usual']) for p in out], [(1490, 600)])
+
+    def test_each_platform_is_compared_with_its_own_posts(self):
+        # A big LinkedIn number is ordinary there, and 30 is big for a platform that usually gets 3.
+        past = peers() + peers(firsts=(1, 2, 3, 4, 50), platform='twitter')
+        out = posts_hot(reading(post(THIS_MORNING, [700]), post(THIS_MORNING, [10], platform='twitter'),
+                                past=past), NOW)
+        self.assertEqual([(p['platform'], p['metric'], p['reach'], p['usual']) for p in out],
+                         [('twitter', 'impressions', 10, 3)])
+
+    def test_reach_is_views_on_youtube_and_engagement_on_bluesky(self):
+        past = peers(platform='youtube') + peers(platform='bluesky')
+        out = posts_hot(reading(post(THIS_MORNING, [800], platform='youtube', title='v'),
+                                post(THIS_MORNING, [900], platform='bluesky', title='b'), past=past), NOW)
+        self.assertEqual(sorted((p['platform'], p['metric']) for p in out),
+                         [('bluesky', 'engagement'), ('youtube', 'views')])
+
+    def test_small_counts_spread_at_least_by_chance(self):
+        # Posts that nearly all get 1 like have no spread to measure, so the spread is at least the
+        # square root of the median, as chance alone gives: 1 + 3 x 1 = 4.
+        past = peers(firsts=(1, 1, 1, 1, 2), platform='bluesky')
+        self.assertEqual(posts_hot(reading(post(THIS_MORNING, [3], platform='bluesky'), past=past), NOW), [])
+        self.assertEqual(len(posts_hot(reading(post(THIS_MORNING, [4], platform='bluesky'), past=past), NOW)), 1)
 
     def test_one_huge_past_post_does_not_raise_the_bar(self):
-        r = reading(post(3, 12))
-        r['posts'] = [dict(p, engagement=4000) if p['engagement'] == 40 else p for p in r['posts']]
-        self.assertEqual(len(posts_hot(r, NOW)), 1)
+        past = peers(firsts=(100, 200, 300, 400, 500000))
+        self.assertEqual(len(posts_hot(reading(post(THIS_MORNING, [745]), past=past), NOW)), 1)
 
-    def test_a_post_older_than_24_hours_is_never_hot(self):
-        self.assertEqual(posts_hot(reading(post(25, 500)), NOW), [])
-        self.assertEqual(len(posts_hot(reading(post(23.9, 500)), NOW)), 1)
+    def test_a_post_is_watched_for_seven_days(self):
+        six = post(TODAY_NOON - timedelta(days=6), [1] * 6 + [50000])
+        seven = post(TODAY_NOON - timedelta(days=7), [1] * 7 + [50000])
+        self.assertEqual(len(posts_hot(reading(six), NOW)), 1)
+        self.assertEqual(posts_hot(reading(seven), NOW), [])
 
     def test_the_hottest_comes_first(self):
-        out = posts_hot(reading(post(2, 12, title='warm'), post(20, 40, title='hot')), NOW)
+        out = posts_hot(reading(post(THIS_MORNING, [800], title='warm'),
+                                post(YESTERDAY_NOON, [300, 9000], title='hot')), NOW)
         self.assertEqual([p['title'] for p in out], ['hot', 'warm'])
 
-    def test_no_posts_or_no_history_is_nothing_hot(self):
-        self.assertEqual(posts_hot({'posts': [], 'age_share': dict(AGE_SHARE)}, NOW), [])
-        self.assertEqual(posts_hot({'posts': [post(3, 50)], 'age_share': dict(AGE_SHARE)}, NOW), [])
-        self.assertEqual(posts_hot({'posts': [post(3, 50)] + [post(24 * 5, 0)] * 3, 'age_share': AGE_SHARE}, NOW),
-                         [])
-        self.assertEqual(posts_hot(dict(reading(post(3, 50)), age_share={}), NOW), [])
+    def test_too_little_history_or_none_is_nothing_hot(self):
+        self.assertEqual(posts_hot(reading(past=[]), NOW), [])
+        self.assertEqual(posts_hot(reading(post(THIS_MORNING, [5000]), past=[]), NOW), [])
+        self.assertEqual(posts_hot(reading(post(THIS_MORNING, [5000]), past=peers()[:4]), NOW), [],
+                         'four past posts are too few to say what is usual')
+        self.assertEqual(posts_hot(reading(post(THIS_MORNING, [5000]), past=peers(firsts=(0,) * 5)), NOW), [])
         self.assertEqual(posts_hot(None, NOW), [])
 
-    def test_posts_from_the_last_two_days_and_before_sixty_set_no_baseline(self):
-        r = reading(post(3, 12))
-        r['posts'] += [post(30, 1000), post(24 * 61, 1000), post(24 * 61, 1000)]
-        self.assertEqual([p['usual'] for p in posts_hot(r, NOW)], [5.0])
+    def test_only_finished_days_of_posts_from_the_last_60_days_set_the_bar(self):
+        # A post from earlier today has no finished day, and posts over 60 days old are left out.
+        far = [post(TODAY_NOON - timedelta(days=61), [100000] * 3, title=f'far {n}') for n in range(9)]
+        out = posts_hot(reading(post(THIS_MORNING, [745]), post(THIS_MORNING, [100000], title='x'),
+                                past=peers() + far), NOW)
+        self.assertEqual([p['usual'] for p in out if p['title'] != 'x'], [300])
+
+
+class MergePosts(unittest.TestCase):
+    def test_recent_numbers_win_and_days_from_both_are_kept(self):
+        old = post(TODAY_NOON - timedelta(days=2), [10, 20], post_id='a')
+        new = post(TODAY_NOON - timedelta(days=2), [10, 20, 35], post_id='a')
+        merged = merge_posts({'posts': [old, post(TODAY_NOON - timedelta(days=30), [5], post_id='b')]},
+                             {'posts': [dict(new, days={k: v for k, v in new['days'].items() if k >= '2026-11-29'})]})
+        self.assertEqual(sorted(p['id'] for p in merged['posts']), ['a', 'b'])
+        a = next(p for p in merged['posts'] if p['id'] == 'a')
+        self.assertEqual((a['reach'], sorted(a['days'].values())), (35, [10, 20, 35]))
+
+    def test_no_recent_reading_is_none_and_no_history_is_the_recent_alone(self):
+        self.assertIsNone(merge_posts({'posts': []}, None))
+        recent = {'posts': [post(THIS_MORNING, [5])]}
+        self.assertEqual(merge_posts(None, recent), recent)
 
 
 class ReadPosts(unittest.TestCase):
@@ -395,7 +448,7 @@ class ReadPosts(unittest.TestCase):
 
     def fetch(self, now):
         self.calls.append(now)
-        return reading(post(3, 12))
+        return reading(post(THIS_MORNING, [745]))
 
     def failing(self, now):
         self.calls.append(now)
@@ -438,43 +491,62 @@ class ZernioRead(unittest.TestCase):
     def setUp(self):
         self.requests = []
         self.pages = {
-            None: {'data': [self.row('2026-11-30T06:00:00.000Z', 12, 'Most AI pilots fail\nbecause...'),
-                            self.row(None, 3, 'never published')],
+            None: {'data': [self.row('a', 'linkedin', '2026-11-29T12:00:00.000Z', 'Most AI pilots fail\nbecause...'),
+                            self.row('b', 'linkedin', None, 'never published'),
+                            self.row('y', 'youtube', '2026-11-29T15:00:00.000Z', 'A film')],
                    'pagination': {'nextCursor': 'c2', 'hasMore': True}},
-            'c2': {'data': [self.row('2026-11-20T12:00:00.000Z', 10, 'Old one')],
+            'c2': {'data': [self.row('c', 'bluesky', '2026-11-10T12:00:00.000Z', 'Old one')],
                    'pagination': {'nextCursor': None, 'hasMore': False}},
+        }
+        self.days = {
+            'a': [{'date': '2026-11-29', 'metrics': {'impressions': 400, 'views': None, 'engagement': 9}},
+                  {'date': '2026-11-30', 'metrics': {'impressions': 999, 'views': None, 'engagement': 12}}],
+            'y': [{'date': '2026-11-29', 'metrics': {'impressions': None, 'views': 80, 'engagement': 2}}],
+            'c': [{'date': '2026-11-10', 'metrics': {'impressions': None, 'views': None, 'engagement': 3}}],
         }
 
     @staticmethod
-    def row(published, engagement, content):
-        return {'postId': 'p', 'platform': 'linkedin', 'publishedAt': published, 'platformPostUrl': 'https://x',
-                'metrics': {'engagement': engagement, 'impressions': 999},
-                'post': {'content': content, 'mediaItems': []}}
+    def row(post_id, platform, published, content):
+        return {'postId': 'z' + post_id, 'externalPostId': post_id, 'platform': platform, 'publishedAt': published,
+                'platformPostUrl': 'https://x', 'post': {'content': content, 'mediaItems': []},
+                'metrics': {'impressions': 999 if platform == 'linkedin' else None,
+                            'views': 199 if platform == 'youtube' else None, 'engagement': 4}}
 
     def get(self, path, params):
         self.requests.append((path, dict(params)))
         if path == 'accounts':
-            return {'accounts': [{'_id': 'tw', 'platform': 'twitter'}, {'_id': 'li', 'platform': 'linkedin'}]}
-        if params.get('groupBy') == 'postAge':
-            return {'data': [{'postAge': '0-6h', 'postCount': 59, 'metrics': {'engagementShareOfFinal': 48.37}},
-                             {'postAge': '6-12h', 'postCount': 59, 'metrics': {'engagementShareOfFinal': 67.11}}]}
+            return {'accounts': [{'_id': 'tw', 'platform': 'twitter'}, {'_id': 'li', 'platform': 'linkedin'},
+                                 {'_id': 'fb', 'platform': 'facebook'}]}
+        if params.get('granularity') == 'day':
+            return {'data': self.days[params['postId']]}
         return self.pages[params.get('cursor')]
 
-    def test_reads_his_linkedin_posts_of_the_last_60_days_and_how_posts_age(self):
-        out = read_linkedin(self.get, NOW)
-        self.assertEqual(out, {
-            'posts': [{'title': 'Most AI pilots fail', 'published': '2026-11-30T06:00:00.000Z', 'engagement': 12},
-                      {'title': 'Old one', 'published': '2026-11-20T12:00:00.000Z', 'engagement': 10}],
-            'age_share': {'0-6h': 48.37, '6-12h': 67.11},
-        })
-        lists = [p for path, p in self.requests if path == 'metrics/posts' and 'groupBy' not in p]
-        self.assertEqual([p['accountId'] for p in lists], ['li', 'li'])
+    def read(self, days):
+        return read_platforms(self.get, NOW, days, sleep=lambda seconds: None)
+
+    def test_reads_each_post_s_reach_now_and_at_the_end_of_each_day(self):
+        self.assertEqual(self.read(60), {'posts': [
+            {'id': 'a', 'platform': 'linkedin', 'title': 'Most AI pilots fail', 'published': '2026-11-29T12:00:00.000Z',
+             'reach': 999, 'days': {'2026-11-29': 400, '2026-11-30': 999}},
+            {'id': 'y', 'platform': 'youtube', 'title': 'A film', 'published': '2026-11-29T15:00:00.000Z',
+             'reach': 199, 'days': {'2026-11-29': 80}},
+            {'id': 'c', 'platform': 'bluesky', 'title': 'Old one', 'published': '2026-11-10T12:00:00.000Z',
+             'reach': 4, 'days': {'2026-11-10': 3}},
+        ]})
+        lists = [p for path, p in self.requests if path == 'metrics/posts' and 'granularity' not in p]
+        self.assertEqual([p['accountId'] for p in lists], ['tw,li', 'tw,li'])
         self.assertEqual(lists[0]['fromDate'], '2026-10-01')
         self.assertEqual(lists[1]['cursor'], 'c2')
 
-    def test_no_linkedin_account_is_no_posts(self):
-        out = read_linkedin(lambda path, params: {'accounts': []}, NOW)
-        self.assertEqual(out, {'posts': [], 'age_share': {}})
+    def test_asks_for_posts_from_the_days_given(self):
+        self.read(7)
+        self.assertEqual(self.requests[1][1]['fromDate'], '2026-11-23')
+        self.assertEqual(sorted(p['postId'] for path, p in self.requests if p.get('granularity') == 'day'),
+                         ['a', 'c', 'y'])
+
+    def test_no_account_on_a_platform_it_knows_is_no_posts(self):
+        out = read_platforms(lambda path, params: {'accounts': [{'_id': 'fb', 'platform': 'facebook'}]}, NOW, 60)
+        self.assertEqual(out, {'posts': []})
 
     def test_the_title_is_the_first_words_of_the_first_line(self):
         self.assertEqual(title_of('\n  Most AI pilots fail.\nMore here'), 'Most AI pilots fail.')

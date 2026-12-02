@@ -264,15 +264,16 @@ export function buildRule({ facts, now }) {
   return ex("build", `${last.what ?? "Build"} failed \u00b7 ${last.repo}`, `${day} ${clock(last.at)}${more}`);
 }
 
-// A post from the last day that the facts file names hot (three standard deviations above the
-// usual for its age): the one furthest over its usual.
+// A post in its first week that the facts file names hot (three standard deviations above his
+// other posts on that platform at the same day since posting): the hottest, which comes first.
+const PLATFORM_NAMES = { linkedin: "LinkedIn", twitter: "X", youtube: "YouTube", bluesky: "Bluesky" };
+const REACH_WORDS = { impressions: "impressions", views: "views", engagement: "likes, reposts and replies" };
 export function postRule({ facts }) {
-  if (!facts?.fresh) return null;
-  const hot = facts.postsHot
-    .map((p) => ({ ...p, ratio: p.engagement / p.usual }))
-    .sort((a, b) => b.ratio - a.ratio)[0];
+  const hot = facts?.fresh && facts.postsHot[0];
   if (!hot) return null;
-  return ex("post", `Post taking off \u00b7 ${hot.title}`, `${hot.ratio.toFixed(1)}\u00d7 usual`);
+  const reach = `${hot.reach.toLocaleString("en-GB")} ${REACH_WORDS[hot.metric] ?? hot.metric}`;
+  return ex("post", `Taking off on ${PLATFORM_NAMES[hot.platform]} \u00b7 ${hot.title}`,
+    `${reach} \u00b7 ${(hot.reach / hot.usual).toFixed(1)}\u00d7 usual`);
 }
 
 // --- The parcel at the door -----------------------------------------------------------------

@@ -141,13 +141,14 @@ test("build failed: the newest failure, with when", () => {
 
 // --- A post taking off --------------------------------------------------------------------
 
-test("post taking off: the hottest post the facts file names hot, however far over its usual", () => {
+test("post taking off: the facts file's hottest post, with its platform and reach", () => {
   const now = new Date("2026-11-30T15:00:00Z");
-  const posts = (...list) => facts({ postsHot: list.map(([title, engagement, usual]) => ({ title, engagement, usual })) });
-  const p = postRule({ facts: posts(["Most AI pilots fail because", 120, 50]), now });
-  assert.deepEqual([p.id, p.rank, p.text, p.why], ["post", RANK.post, "Post taking off · Most AI pilots fail because", "2.4× usual"]);
-  assert.equal(postRule({ facts: posts(["A", 100, 50], ["B", 150, 50]), now }).text, "Post taking off · B");
-  assert.equal(postRule({ facts: posts(["A", 90, 50]), now }).why, "1.8× usual", "the facts file judges what is hot");
+  const posts = (...list) => facts({ postsHot: list.map(([title, platform, metric, reach, usual]) => ({ title, platform, metric, reach, usual })) });
+  const p = postRule({ facts: posts(["Most AI pilots fail because", "linkedin", "impressions", 2415, 265], ["B", "twitter", "impressions", 900, 40]), now });
+  assert.deepEqual([p.id, p.rank, p.text, p.why], ["post", RANK.post, "Taking off on LinkedIn · Most AI pilots fail because", "2,415 impressions · 9.1× usual"]);
+  assert.equal(postRule({ facts: posts(["A", "twitter", "impressions", 90, 41]), now }).text, "Taking off on X · A");
+  assert.equal(postRule({ facts: posts(["A", "youtube", "views", 800, 100]), now }).why, "800 views · 8.0× usual");
+  assert.equal(postRule({ facts: posts(["A", "bluesky", "engagement", 5, 1]), now }).why, "5 likes, reposts and replies · 5.0× usual");
   assert.equal(postRule({ facts: posts(), now }), null);
 });
 
@@ -173,7 +174,7 @@ test("the board ranks the new cards with the old ones, three at most, and marks 
     facts: facts({
       meetings: [meeting("2026-11-30T10:06:00Z"), meeting("2026-11-30T12:00:00Z", { kind: "in_person", with: "Acme", leaveBy: at("2026-11-30T10:05:00Z") })],
       agentsWaiting: [{ name: "Ada", since: at("2026-11-30T09:25:00Z"), what: null }],
-      postsHot: [{ title: "A post", engagement: 200, usual: 50 }],
+      postsHot: [{ title: "A post", platform: "linkedin", metric: "impressions", reach: 2000, usual: 300 }],
     }),
   });
   assert.deepEqual(list.map((e) => [e.id, e.rank]), [["leave", 1], ["meeting", 2], ["agent", 4]]);

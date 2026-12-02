@@ -10,6 +10,7 @@ export const FACTS_FRESH_MS = 10 * 60_000;
 
 const KINDS = new Set(["video", "in_person", "other"]);
 const STATUSES = new Set(["on_time", "delayed", "cancelled"]);
+const PLATFORMS = new Set(["linkedin", "twitter", "youtube", "bluesky"]);
 
 const time = (v) => (typeof v === "string" ? Date.parse(v) : NaN);
 const timeOrNull = (v) => { const t = time(v); return Number.isFinite(t) ? t : null; };
@@ -76,9 +77,10 @@ export function factsFrom(text, now) {
     }),
     postsHot: list(raw.posts_hot).flatMap((p) => {
       const title = words(p.title);
-      const engagement = num(p.engagement);
+      const reach = num(p.reach);
       const usual = num(p.usual);
-      return title && engagement != null && usual > 0 ? [{ title, engagement, usual }] : [];
+      return title && PLATFORMS.has(p.platform) && words(p.metric) && reach != null && usual > 0
+        ? [{ title, platform: p.platform, metric: p.metric, reach, usual }] : [];
     }),
   };
 }
