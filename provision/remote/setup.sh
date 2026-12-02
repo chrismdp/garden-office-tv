@@ -140,7 +140,6 @@ fi
 # --- Files -------------------------------------------------------------------------------
 kiosk_restart=0
 feed_restart=0
-raise_restart=0
 watchdog_restart=0
 daemon_reload=0
 
@@ -148,9 +147,9 @@ daemon_reload=0
 install_tree "$files/web" /opt/factory-floor/web
 [ "$tree_changed" -eq 1 ] && kiosk_restart=1
 
-# The feed service and the takeover raise helper share this tree.
+# The feed service.
 install_tree "$files/feed" /opt/factory-floor/feed
-[ "$tree_changed" -eq 1 ] && { feed_restart=1; raise_restart=1; }
+[ "$tree_changed" -eq 1 ] && feed_restart=1
 
 # The door video's decoder: go2rtc's config and its service.
 file_changed=0
@@ -173,9 +172,13 @@ file_changed=0
 install_file "$files/systemd/factory-floor-feed.service" /etc/systemd/system/factory-floor-feed.service 644
 [ "$file_changed" -eq 1 ] && { feed_restart=1; daemon_reload=1; }
 
-file_changed=0
-install_file "$files/systemd/factory-floor-raise.service" /etc/systemd/system/factory-floor-raise.service 644
-[ "$file_changed" -eq 1 ] && { raise_restart=1; daemon_reload=1; }
+# Take away factory-floor-raise.service where an earlier setup installed it.
+if [ -f /etc/systemd/system/factory-floor-raise.service ]; then
+  systemctl disable --now factory-floor-raise.service >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/factory-floor-raise.service
+  daemon_reload=1
+  changed "factory-floor-raise.service removed"
+fi
 
 # The screen's watchdog: restarts the kiosk when the page stops sending heartbeats.
 file_changed=0
@@ -261,12 +264,11 @@ enable_now avahi-daemon.service
 enable_now factory-floor-feed.service
 enable_now kiosk.service
 enable_now uxplay.service
-enable_now factory-floor-raise.service
 enable_now factory-floor-watchdog.service
 enable_now factory-floor-door.service
 enable_now factory-floor-spotify.service
 
-for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay.service factory-floor-raise.service factory-floor-watchdog.service factory-floor-door.service factory-floor-spotify.service; do
+for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay.service factory-floor-watchdog.service factory-floor-door.service factory-floor-spotify.service; do
   if systemctl is-active --quiet "$unit"; then
     ok "$unit active"
   else
@@ -277,7 +279,6 @@ for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay
       kiosk.service) kiosk_restart=0 ;;
       uxplay.service) airplay_restart=0 ;;
       factory-floor-feed.service) feed_restart=0 ;;
-      factory-floor-raise.service) raise_restart=0 ;;
       factory-floor-watchdog.service) watchdog_restart=0 ;;
       factory-floor-door.service) door_restart=0 ;;
       factory-floor-spotify.service) spotify_restart=0 ;;
@@ -300,12 +301,6 @@ fi
 if [ "$airplay_restart" -eq 1 ] && [ "$kiosk_restart" -eq 0 ]; then
   systemctl restart uxplay.service
   changed "uxplay.service restarted"
-fi
-
-# Restarting the kiosk restarts the raise helper with it (PartOf=kiosk.service).
-if [ "$raise_restart" -eq 1 ] && [ "$kiosk_restart" -eq 0 ]; then
-  systemctl restart factory-floor-raise.service
-  changed "factory-floor-raise.service restarted"
 fi
 
 if [ "$watchdog_restart" -eq 1 ]; then
