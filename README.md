@@ -1,5 +1,9 @@
 # Garden Office TV
 
+[![The Garden Office TV in demo mode, with a phone casting a video to its right-hand column](docs/demo.gif)](docs/demo.mp4)
+
+*The TV in demo mode: every figure, goal and photo on it is made up. [Watch the video](docs/demo.mp4).*
+
 The office TV shows the time, the few numbers Chris acts on, a flat picture of his house under the real sky, his photos, and anything out of the ordinary. It runs on `chris-mini`, a Late 2014 Mac mini running minimal Arch Linux, reached over Tailscale as `ssh chris-mini`.
 
 The design lives in See It Done, project "The Factory Floor", note `design.md`.
