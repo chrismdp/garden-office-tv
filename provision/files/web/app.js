@@ -800,6 +800,25 @@ function renderMarks() {
 }
 setInterval(renderMarks, 5000);
 
+// --- Spotify: what is playing, in the bottom-right tile's place ----------------------------
+// The words change at once; the cover fades in once it has loaded (index.html, #music).
+let musicArt = null;
+function renderMusic(m) {
+  const box = $("music");
+  box.classList.toggle("shown", Boolean(m));
+  if (!m) return;
+  box.querySelector(".title").textContent = m.title;
+  box.querySelector(".by").textContent = m.by;
+  if (m.art === musicArt) return;
+  musicArt = m.art;
+  for (const img of box.querySelectorAll("img")) {
+    img.classList.remove("loaded");
+    if (!m.art) { img.removeAttribute("src"); continue; }
+    img.onload = () => { if (img.src === m.art) img.classList.add("loaded"); };
+    img.src = m.art;
+  }
+}
+
 // --- Takeover: starts at once, fades in fast and out slower --------------------------------
 const camera = createCamera({ video: $("cam-video"), img: $("cam-img"), liveImg: $("cam-live"), log: (m) => console.log(m) });
 const airplay = createAirplay({ box: $("airplay"), video: $("airplay-video"), log: (m) => console.log(m) });
@@ -845,6 +864,7 @@ events.addEventListener("state", (ev) => {
   renderNumbers();
   setPhotos(state.photos ?? []);
   renderHouse();
+  renderMusic(state.spotify ?? null);
   renderExceptions(state.exceptions ?? []);
   renderMarks();
 });

@@ -93,6 +93,7 @@ export function demoSnapshot(now, { photos = [], until = null, airplay = { on: f
     home: homeView(applyEntities({}, homeFixture(now, {})), { now, source: "live", useHaSun: true }),
     takeover: viewTakeover(initialTakeover(), now.getTime()),
     airplay,
+    spotify: null, // what Chris is listening to is his own
     camera: { ready: false, stillFresh: false, liveFresh: false },
     world: {
       source: "live",

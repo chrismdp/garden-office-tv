@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+// librespot's --onevent program (factory-floor-spotify): hands one player event, from the
+// environment librespot sets, to the feed, which tells the page what is playing. Run with no
+// event (librespot gone) it says "stopped". Never fails: a missing feed only loses the event.
+const e = process.env;
+const body = {
+  event: e.PLAYER_EVENT ?? "stopped",
+  name: e.NAME,
+  artists: e.ARTISTS,
+  showName: e.SHOW_NAME,
+  covers: e.COVERS,
+  durationMs: e.DURATION_MS,
+  positionMs: e.POSITION_MS,
+};
+fetch(`http://127.0.0.1:${e.FEED_PORT ?? 4180}/api/spotify`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+  signal: AbortSignal.timeout(2000),
+}).catch(() => { /* the feed is not there */ });

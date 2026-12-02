@@ -71,6 +71,7 @@ packages=(
   rsync # receives the picture frame's photos from the Mac (photos/sync-favourites.sh)
   ffmpeg libva-utils # the door video: decode H.265, encode H.264 on the GPU; vainfo
   gst-rtsp-server # rtspclientsink: AirPlay pictures published to go2rtc for the page
+  librespot # Spotify Connect: the TV as a speaker in the Spotify app (factory-floor-spotify)
 )
 mapfile -t missing < <(pacman -T "${packages[@]}" || true)
 if [ "${#missing[@]}" -gt 0 ]; then
@@ -208,6 +209,14 @@ file_changed=0
 install_file "$files/bin/factory-floor-airplay" /usr/local/bin/factory-floor-airplay 755
 [ "$file_changed" -eq 1 ] && airplay_restart=1
 
+# Spotify Connect: librespot, and the program that tells the feed what it plays.
+spotify_restart=0
+file_changed=0
+install_file "$files/bin/factory-floor-spotify-event" /usr/local/bin/factory-floor-spotify-event 755
+file_changed=0
+install_file "$files/systemd/factory-floor-spotify.service" /etc/systemd/system/factory-floor-spotify.service 644
+[ "$file_changed" -eq 1 ] && { spotify_restart=1; daemon_reload=1; }
+
 file_changed=0
 install_file "$files/systemd/kiosk.service" /etc/systemd/system/kiosk.service 644
 [ "$file_changed" -eq 1 ] && { kiosk_restart=1; daemon_reload=1; }
@@ -255,8 +264,9 @@ enable_now uxplay.service
 enable_now factory-floor-raise.service
 enable_now factory-floor-watchdog.service
 enable_now factory-floor-door.service
+enable_now factory-floor-spotify.service
 
-for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay.service factory-floor-raise.service factory-floor-watchdog.service factory-floor-door.service; do
+for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay.service factory-floor-raise.service factory-floor-watchdog.service factory-floor-door.service factory-floor-spotify.service; do
   if systemctl is-active --quiet "$unit"; then
     ok "$unit active"
   else
@@ -270,6 +280,7 @@ for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay
       factory-floor-raise.service) raise_restart=0 ;;
       factory-floor-watchdog.service) watchdog_restart=0 ;;
       factory-floor-door.service) door_restart=0 ;;
+      factory-floor-spotify.service) spotify_restart=0 ;;
     esac
   fi
 done
@@ -305,6 +316,11 @@ fi
 if [ "$door_restart" -eq 1 ]; then
   systemctl restart factory-floor-door.service
   changed "factory-floor-door.service restarted"
+fi
+
+if [ "$spotify_restart" -eq 1 ]; then
+  systemctl restart factory-floor-spotify.service
+  changed "factory-floor-spotify.service restarted"
 fi
 
 log "done: $changes change(s)"

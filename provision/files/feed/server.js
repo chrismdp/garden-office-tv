@@ -41,6 +41,7 @@ import { mirroring, publisher, videoBytes } from "./lib/airplay.js";
 import { boundaryOf, createFrameCounter, framesFresh, FRAME_FRESH_MS } from "./lib/mjpeg-frames.js";
 import { initialWatchdog, heartbeat, watchdogCheck } from "./lib/watchdog.js";
 import { homeFixture, SKY_SCENES, WEATHER_SCENES, CAR_SCENES, CHRIS_SCENES } from "./lib/home-fixture.js";
+import { initialSpotify, stepSpotify, spotifyView } from "./lib/spotify.js";
 import { demoSnapshot, demoMinutes, DEMO_PHOTO, DEMO_MAX_MINUTES } from "./lib/demo.js";
 
 const HOST = "127.0.0.1";
@@ -94,6 +95,7 @@ export async function startFeed({
 
   // --- State ------------------------------------------------------------------------------
   let takeover = initialTakeover();
+  let spotify = initialSpotify(); // what librespot says is playing (lib/spotify.js)
   let takeoverTimer = null;
   let ha = { connected: false, reason: haConfigured ? "connecting" : "no token" };
   const worldSource = createWorldSource({ startedAt: now() });
@@ -327,6 +329,7 @@ export async function startFeed({
       home: houseView(),
       takeover: viewTakeover(takeover, now()),
       airplay,
+      spotify: spotifyView(spotify, now()),
       camera: {
         ready: ha.connected,
         stillFresh: framesFresh(lastFrameAt.still, now()),
@@ -812,6 +815,17 @@ export async function startFeed({
           sse(res, "state", snapshot());
           req.on("close", () => clients.delete(c));
           return;
+        }
+        case "POST /api/spotify": {
+          // One player event from librespot (factory-floor-spotify-event).
+          const body = await readJson(req);
+          const was = spotifyView(spotify, now());
+          spotify = stepSpotify(spotify, body, now());
+          const is = spotifyView(spotify, now());
+          if (!was && is) log("spotify: playing");
+          if (was && !is) log("spotify: stopped");
+          broadcast();
+          return json(res, 200, { shown: is });
         }
         case "POST /api/door/whep": {
           // go2rtc asks for the camera (WHEP): an SDP offer in, the whole SDP answer out.

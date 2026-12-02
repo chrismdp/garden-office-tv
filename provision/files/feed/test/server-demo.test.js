@@ -73,6 +73,8 @@ test("demo mode shows only made-up data and stock photos, refuses the live pictu
     ha.push({ a: { "sensor.office_sensor_temperature": { s: "33.3", a: { friendly_name: SECRET } } } });
     await call(feed.port, "/test/door", { event: "ring" });
     await call(feed.port, "/test/exceptions", { rule: "agent", on: true });
+    await call(feed.port, "/api/spotify", { event: "track_changed", name: SECRET, artists: SECRET, durationMs: "200000" });
+    await call(feed.port, "/api/spotify", { event: "playing", positionMs: "0" });
     let state = (await call(feed.port, "/api/state")).raw;
     assert.ok(state.includes(SECRET) && state.includes("33.3"), "the live state carries the planted values");
     assert.equal(JSON.parse(state).takeover.active, true);
@@ -87,6 +89,7 @@ test("demo mode shows only made-up data and stock photos, refuses the live pictu
     assert.ok(demo.demo);
     assert.deepEqual(demo.photos, ["/demo-photos/lake.jpg"]);
     assert.equal(demo.takeover.active, false, "the door stays hidden");
+    assert.equal(demo.spotify, null, "nor what Chris is listening to");
     assert.deepEqual(demo.exceptions, []);
     assert.equal(demo.screen.call, false);
     for (const part of [demo.world, demo.home, demo.goals, demo.factory, demo.markets]) assert.equal(part.source, "live", "no sample mark");

@@ -1,0 +1,25 @@
+[Unit]
+Description=Spotify Connect receiver, "Garden Office TV" (librespot)
+After=network-online.target factory-floor-feed.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=chris
+# Plays through Pipewire (its PulseAudio side) to the default sink, the TV, as UxPlay does.
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+# Zeroconf only: the Spotify app on a phone on the same network finds the TV and hands it a
+# session. No user name or password, and no credentials cache: nothing of the account is kept.
+# It starts at full volume, as AirPlay does: the TV remote sets the level, and the phone's
+# volume control turns librespot's own down.
+ExecStart=/usr/bin/librespot --name "Garden Office TV" --device-type tv --backend pulseaudio \
+  --bitrate 320 --initial-volume 100 \
+  --onevent /usr/local/bin/factory-floor-spotify-event
+# However librespot ends, the page stops showing what it was playing.
+ExecStopPost=/usr/local/bin/factory-floor-spotify-event
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
