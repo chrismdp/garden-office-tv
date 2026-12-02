@@ -334,22 +334,33 @@ def post(hours_ago, engagement, title='A post'):
 
 
 def reading(*recent):
-    """Five settled posts from the last 60 days (median 10 engagements), and the recent ones given."""
-    past = [post(24 * days, e, title=f'old {days}') for days, e in ((3, 8), (5, 9), (10, 10), (20, 11), (59, 30))]
+    """Five settled posts from the last 60 days, and the recent ones given.
+
+    Their median is 10 and their median distance from it is 3, so the robust standard deviation is
+    3 x 1.4826 = 4.45 and a post is hot from 10 + 3 x 4.45 = 23.3, times the share of that a post
+    has reached by its age.
+    """
+    past = [post(24 * days, e, title=f'old {days}') for days, e in ((3, 4), (5, 7), (10, 10), (20, 13), (59, 40))]
     return {'posts': list(recent) + past, 'age_share': dict(AGE_SHARE)}
 
 
 class PostsHot(unittest.TestCase):
-    def test_a_post_with_twice_the_usual_for_its_age_is_hot(self):
-        # 3 hours old: usual is the median settled post (10) times the share posts reach by 0-6h (50%).
+    def test_a_post_three_robust_sigma_above_the_median_for_its_age_is_hot(self):
+        # 3 hours old, 50% of the final: hot from 23.3 x 50% = 11.7. Usual is the median times 50%.
         out = posts_hot(reading(post(3, 12, title='Most AI pilots fail')), NOW)
         self.assertEqual(out, [{'title': 'Most AI pilots fail', 'since': '2026-11-30T06:00:00+00:00',
                                 'engagement': 12, 'usual': 5.0}])
+        self.assertEqual(posts_hot(reading(post(3, 11)), NOW), [])
 
-    def test_a_post_doing_normally_is_not(self):
-        # 8 hours old: usual 10 x 70% = 7, so it needs 14.
-        self.assertEqual(posts_hot(reading(post(8, 13)), NOW), [])
-        self.assertEqual([p['usual'] for p in posts_hot(reading(post(8, 14)), NOW)], [7.0])
+    def test_the_bar_follows_the_post_age(self):
+        # 8 hours old, 70% of the final: hot from 23.3 x 70% = 16.3.
+        self.assertEqual(posts_hot(reading(post(8, 16)), NOW), [])
+        self.assertEqual([p['usual'] for p in posts_hot(reading(post(8, 17)), NOW)], [7.0])
+
+    def test_one_huge_past_post_does_not_raise_the_bar(self):
+        r = reading(post(3, 12))
+        r['posts'] = [dict(p, engagement=4000) if p['engagement'] == 40 else p for p in r['posts']]
+        self.assertEqual(len(posts_hot(r, NOW)), 1)
 
     def test_a_post_older_than_24_hours_is_never_hot(self):
         self.assertEqual(posts_hot(reading(post(25, 500)), NOW), [])

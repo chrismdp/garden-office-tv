@@ -34,7 +34,6 @@ const LEAVE_URGENT_MS = 10 * MIN;
 const LEAVE_AFTER_MS = 10 * MIN;
 const TALK_WITHIN_MS = 36 * H;
 const BUILD_WITHIN_MS = 48 * H;
-const HOT_RATIO = 2;
 export const PARCEL_FOR_MS = 2 * H;
 
 const londonFormat = new Intl.DateTimeFormat("en-GB", {
@@ -265,12 +264,12 @@ export function buildRule({ facts, now }) {
   return ex("build", `${last.what ?? "Build"} failed \u00b7 ${last.repo}`, `${day} ${clock(last.at)}${more}`);
 }
 
-// A post from the last day with at least twice the usual engagement: the hottest.
+// A post from the last day that the facts file names hot (three standard deviations above the
+// usual for its age): the one furthest over its usual.
 export function postRule({ facts }) {
   if (!facts?.fresh) return null;
   const hot = facts.postsHot
     .map((p) => ({ ...p, ratio: p.engagement / p.usual }))
-    .filter((p) => p.ratio >= HOT_RATIO)
     .sort((a, b) => b.ratio - a.ratio)[0];
   if (!hot) return null;
   return ex("post", `Post taking off \u00b7 ${hot.title}`, `${hot.ratio.toFixed(1)}\u00d7 usual`);

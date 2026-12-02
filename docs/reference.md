@@ -47,7 +47,7 @@ A number whose own data is sample or stale is dimmed to grey (never green or red
 - **Deploy failed · seeitdone**, *At 14:32* (or *Yesterday 18:05*): a CI or deploy run failed in the last 48 hours and has not since passed; the newest.
 - **Parcel at the door**, *Seen at 14:32*, with a small still from the package camera: the doorbell's package camera saw a parcel. It shows for 2 hours. Home Assistant says when a parcel is seen but not when it has gone (UniFi Protect's package entity is an event with one type, `detected`), so the card cannot clear sooner. Like the doorbell, only a new event within 60 seconds of now counts, never one restored after a restart.
 - **Talk tomorrow · AI for engineering leaders** (or *Talk today*, *Talk on Wednesday*), *Bring a way to record it*: a talk, workshop or podcast away from the office starts within 36 hours. Shown from 08:00 to 21:00 only.
-- **Post taking off · Most AI pilots fail**, *2.4× usual*: a LinkedIn post from the last day has at least twice the usual engagement for its age. Ranked last.
+- **Post taking off · Most AI pilots fail**, *2.4× usual*: a LinkedIn post from the last day is three standard deviations above the usual engagement for its age; the note says how many times the usual it has. Ranked last.
 
 - **Rain in 20 min** (or Heavy rain, or Rain due now), *Dry now*: it is dry and the hourly forecast has rain within the hour.
 - **Car not plugged in**, *Nothing on the charger overnight*: from 22:00 to 06:00, while you are home and the Zappi says no car is on it.

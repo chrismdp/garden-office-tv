@@ -12,7 +12,7 @@ README ("The facts file"). Sources, all read only:
 - agents_waiting: Claude Code sessions, on the VPS and on this Mac, whose own registry says
   they have been waiting for Chris (a permission prompt or a question) for 20 minutes or more.
 - builds_failed: GitHub Actions on Chris's own repos, through `gh`.
-- posts_hot: Chris's LinkedIn posts from the last 24 hours doing at least twice as well as his
+- posts_hot: Chris's LinkedIn posts from the last 24 hours three standard deviations above his
   usual for a post of that age, from Zernio (zernio_read.py runs on the VPS over `ssh vps`, at
   most every 15 minutes; the answer is cached on this Mac). The rule is in posts_hot().
 
@@ -50,7 +50,8 @@ POSTS_CACHE = os.path.expanduser('~/Library/Caches/factory-floor/posts.json')
 POSTS_EVERY = timedelta(minutes=15)
 POSTS_TIMEOUT = 30
 HOT_HOURS = 24
-HOT_RATIO = 2
+HOT_SIGMAS = 3
+ROBUST_SIGMA = 1.4826
 SETTLED_DAYS = 2
 BASELINE_DAYS = 60
 # Zernio's post ages, as (up to this many hours old, name), for the share-of-final figures.
@@ -255,19 +256,21 @@ def builds_failed(runs_by_repo, now):
 
 
 def posts_hot(reading, now):
-    """Posts from the last 24 hours with at least twice Chris's usual engagement for their age.
+    """Posts from the last 24 hours three standard deviations above Chris's usual for their age.
 
-    The usual for a post of a given age is his usual final engagement times the share of its final
-    engagement a post of his has reached by that age:
+    His engagement is lopsided (most posts get about 10, a few get 40 to 60), so the spread is
+    measured robustly, where one big post cannot raise the bar:
 
     - usual final engagement: the median engagement of his posts published 2 to 60 days ago (by
       2 days Zernio sees his posts at about 98% of their final engagement);
-    - share by age: Zernio's own figure for his posts of the last 60 days, per age bucket (0-6h,
-      6-12h, 12-24h), the average share of its final engagement a post had reached by then.
+    - spread: the median distance of those posts from that median, times 1.4826, which is one
+      standard deviation for normally spread numbers;
+    - bar: the median plus three of those, times the share of its final engagement a post of his
+      has reached by the post's age (Zernio's own figure per age bucket: 0-6h, 6-12h, 12-24h).
 
-    So with a median of 10 and 48% reached in the first 6 hours, a 3-hour-old post is usually at
-    4.8 and is hot from 9.6. With no settled posts, a median of 0, or no figure for the post's age,
-    nothing is hot. Hottest first.
+    So with a median of 10, a median distance of 3 and 50% reached in the first 6 hours, a 3-hour-old
+    post is usually at 5 and is hot from (10 + 3 x 4.45) x 50% = 11.7. With no settled posts, a median
+    of 0, or no figure for the post's age, nothing is hot. Hottest first, by engagement over usual.
     """
     if not reading:
         return []
@@ -277,6 +280,8 @@ def posts_hot(reading, now):
     if not settled or median(settled) <= 0:
         return []
     final = median(settled)
+    sigma = ROBUST_SIGMA * median(abs(e - final) for e in settled)
+    bar = final + HOT_SIGMAS * sigma
     share = reading.get('age_share') or {}
     out = []
     for at, p in dated:
@@ -287,7 +292,7 @@ def posts_hot(reading, now):
         if not share.get(bucket):
             continue
         usual = round(final * share[bucket] / 100, 1)
-        if usual > 0 and p['engagement'] >= HOT_RATIO * usual:
+        if usual > 0 and p['engagement'] >= bar * share[bucket] / 100:
             out.append((p['engagement'] / usual, {'title': p['title'], 'since': iso(at),
                                                    'engagement': p['engagement'], 'usual': usual}))
     out.sort(key=lambda pair: pair[0], reverse=True)

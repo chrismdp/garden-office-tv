@@ -141,14 +141,14 @@ test("build failed: the newest failure, with when", () => {
 
 // --- A post taking off --------------------------------------------------------------------
 
-test("post taking off: the hottest post, at least twice the usual", () => {
+test("post taking off: the hottest post the facts file names hot, however far over its usual", () => {
   const now = new Date("2026-11-30T15:00:00Z");
   const posts = (...list) => facts({ postsHot: list.map(([title, engagement, usual]) => ({ title, engagement, usual })) });
   const p = postRule({ facts: posts(["Most AI pilots fail because", 120, 50]), now });
   assert.deepEqual([p.id, p.rank, p.text, p.why], ["post", RANK.post, "Post taking off · Most AI pilots fail because", "2.4× usual"]);
   assert.equal(postRule({ facts: posts(["A", 100, 50], ["B", 150, 50]), now }).text, "Post taking off · B");
-  assert.equal(postRule({ facts: posts(["A", 99, 50]), now }), null, "under twice");
-  assert.equal(postRule({ facts: posts(["A", 100, 50]), now }).why, "2.0× usual", "exactly twice");
+  assert.equal(postRule({ facts: posts(["A", 90, 50]), now }).why, "1.8× usual", "the facts file judges what is hot");
+  assert.equal(postRule({ facts: posts(), now }), null);
 });
 
 // --- A parcel at the door -----------------------------------------------------------------
