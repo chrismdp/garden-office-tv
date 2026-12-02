@@ -18,7 +18,7 @@ const DAY = 24 * H;
 // call mode.
 export const RANK = {
   leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8, battery: 9,
-  talk: 10, decisions: 11, factory: 12, stuck: 13, post: 14,
+  news: 10, talk: 11, decisions: 12, factory: 13, stuck: 14, post: 15,
 };
 export const aboveRain = (card) => card.rank < RANK.rain;
 
@@ -276,6 +276,29 @@ export function postRule({ facts }) {
     `${reach} \u00b7 ${(hot.reach / hot.usual).toFixed(1)}\u00d7 usual`);
 }
 
+// --- A major story on BBC News ------------------------------------------------------------
+// news: {fresh, story: {headline, url, live} or null, since} from lib/news.js; fresh only for
+// a read of the BBC News homepage that is not stale. since: when the feed first saw this story
+// in the billboard (trackStory).
+
+// A billboard story stays up for hours, sometimes days: the card shows for its first three.
+export const NEWS_FOR_MS = 3 * H;
+
+// A story in the BBC News billboard, for its first three hours there.
+export function newsRule({ news, now }) {
+  if (!news?.fresh || !news.story || !(now.getTime() - news.since < NEWS_FOR_MS)) return null;
+  return ex("news", `Major news \u00b7 ${news.story.headline}`, `Leading BBC News since ${clock(news.since)}`);
+}
+
+// Which story leads and since when, {key, since}, or null with none. A story is known by its
+// link, so a rewritten headline is the same story; a new link starts the clock again.
+export function trackStory(tracked, read, t) {
+  const story = read?.story;
+  if (!story) return null;
+  const key = story.url ?? story.headline;
+  return tracked?.key === key ? tracked : { key, since: t };
+}
+
 // --- The parcel at the door -----------------------------------------------------------------
 // parcel: {at, image} from the package camera's event (Home Assistant), or null. Shown for two
 // hours: Home Assistant does not say when the parcel has been taken in.
@@ -289,6 +312,7 @@ export function parcelRule({ parcel, now }) {
 export const RULES = {
   leave: leaveRule, meeting: meetingRule, agent: agentRule, build: buildRule, rain: rainRule, parcel: parcelRule,
   car: carRule, battery: batteryRule, talk: talkRule, decisions: decisionsRule, factory: factoryRule, stuck: stuckRule, post: postRule,
+  news: newsRule,
 };
 
 // Rank first, one line per rule, at most three.
@@ -300,7 +324,7 @@ export function rankExceptions(list) {
     .slice(0, MAX_SHOWN);
 }
 
-// input: {now, home, forecast, world, history, facts, parcel, factory}.
+// input: {now, home, forecast, world, history, facts, parcel, factory, news}.
 export function exceptionsFrom(input) {
   return rankExceptions(Object.values(RULES).map((rule) => rule(input)).filter(Boolean));
 }

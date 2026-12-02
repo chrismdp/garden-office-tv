@@ -49,6 +49,10 @@ export const SCENARIOS = {
     facts: facts({ talksAway: [{ start: Date.parse("2026-01-16T10:00:00Z"), title: "AI for engineering leaders", where: "London" }] }),
   }),
   post: (now) => ({ now, facts: facts({ postsHot: [{ title: "Most AI pilots fail for one boring reason", platform: "linkedin", metric: "impressions", reach: 2415, usual: 265 }] }) }),
+  news: (now, since = now) => ({
+    now,
+    news: { fresh: true, since: since.getTime() - 12 * MIN, story: { headline: "Sample storm closes every airport in the country", url: null, live: true } },
+  }),
   parcel: (now, since = now) => ({ now, parcel: { at: since.getTime() - 4 * MIN, image: "/parcel?test" } }),
   rain: (now) => ({
     now,

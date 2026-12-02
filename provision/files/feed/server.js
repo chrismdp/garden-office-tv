@@ -4,7 +4,7 @@
 // decoder (go2rtc on chris-mini) to Home Assistant's camera and the page to the decoder, only
 // while the takeover shows (logging what each answered, and the page's notes on the camera),
 // proxies HA's MJPEG camera stream, and polls See It Done and the build factory's queues on
-// GitHub (lib/factory.js). It works out the
+// GitHub (lib/factory.js), and BBC News's homepage for a major story (lib/news.js). It works out the
 // exceptions (lib/exceptions.js), reads the Mac's facts file (lib/facts.js) and the package
 // camera's parcels, works out the screen's modes (lib/screen-mode.js: the end of the day and
 // call mode), lists Chris's photos for the screen, and keeps the screen's
@@ -28,11 +28,14 @@ import {
 import { ENTITIES, WATCHED, createDoorEvents } from "./lib/ha-events.js";
 import { createHaClient } from "./lib/ha.js";
 import { HOME, HOME_WATCHED, applyEntities, homeView, homeFacts } from "./lib/home.js";
-import { RULES, exceptionsFrom, rankExceptions, forecastFrom, recordDecisionSample, aboveRain, PARCEL_FOR_MS } from "./lib/exceptions.js";
+import {
+  RULES, exceptionsFrom, rankExceptions, forecastFrom, recordDecisionSample, aboveRain, PARCEL_FOR_MS, trackStory,
+} from "./lib/exceptions.js";
 import { SCENARIOS, PARCEL_SAMPLE_SVG } from "./lib/exception-scenarios.js";
 import { factsFrom } from "./lib/facts.js";
 import { eveningPhase, callInProgress } from "./lib/screen-mode.js";
 import { marketsFrom, marketsView } from "./lib/markets.js";
+import { fetchNews } from "./lib/news.js";
 import { cameraStreamUrl } from "./lib/camera-stream.js";
 import { signallingNote, pageCameraLine, oneLine } from "./lib/camera-log.js";
 import { exchangeWhep } from "./lib/door-whep.js";
@@ -58,6 +61,10 @@ const FACTORY_STALE_MS = 15 * 60_000;
 // The factory's flow table: read every 15 minutes, stale after 30 without a good read.
 const FLOW_MS = 15 * 60_000;
 const FLOW_STALE_MS = 30 * 60_000;
+// BBC News's homepage, for a major story in its billboard (lib/news.js): read every 5 minutes,
+// stale after 15 without a good read.
+const NEWS_MS = 5 * 60_000;
+const NEWS_STALE_MS = 15 * 60_000;
 // Photo names the sync writes (Apple Photos ids): no dots but the extension, no slashes.
 const PHOTO_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*\.jpe?g$/i;
 const MAX_BODY = 64 * 1024;
@@ -95,7 +102,8 @@ export async function startFeed({
   const githubUrl = env.GITHUB_API_URL ?? GITHUB_API;
   log(`feed: starting; home assistant ${haConfigured ? "configured" : "not configured (no token file)"}; ` +
     `see it done ${sidConfigured ? "configured" : "not configured, showing sample data"}; ` +
-    `github ${githubConfigured ? "configured" : "not configured, showing sample factory figures"}`);
+    `github ${githubConfigured ? "configured" : "not configured, showing sample factory figures"}; ` +
+    `bbc news ${env.NEWS_URL ? "read for major stories" : "not read (no NEWS_URL)"}`);
 
   // --- State ------------------------------------------------------------------------------
   let takeover = initialTakeover();
@@ -124,6 +132,20 @@ export async function startFeed({
   // Its flow, read every 15 minutes: the last good figures stay up, stale after 30 minutes.
   const flowSource = createWorldSource({ startedAt: now(), staleAfterMs: FLOW_STALE_MS });
   let flowAskedAt = null;
+  // BBC News, read every 5 minutes when NEWS_URL is set: the last good read stays up, stale
+  // after 15 minutes. news.json keeps which story leads and since when, so a restart does not
+  // start a story's three hours again.
+  const newsUrl = env.NEWS_URL || null;
+  const newsSource = createWorldSource({ startedAt: now(), staleAfterMs: NEWS_STALE_MS });
+  let newsAskedAt = null;
+  const newsFile = stateDir ? path.join(stateDir, "news.json") : null;
+  let newsLead = null;
+  if (newsFile) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(newsFile, "utf8"));
+      if (typeof raw?.key === "string" && Number.isFinite(raw.since)) newsLead = { key: raw.key, since: raw.since };
+    } catch { newsLead = null; }
+  }
   // An hourly sample of the live figures, for each one's control limit. An older file keeps
   // only the figures whose search is unchanged (lib/factory.js).
   const factoryHistoryFile = stateDir ? path.join(stateDir, "factory-history.json") : null;
@@ -284,6 +306,12 @@ export async function startFeed({
     return v.world && { fresh: githubConfigured && !v.stale, stuck: v.world.stuck, stuckReason: v.world.stuckReason };
   }
 
+  // The major news card reads a BBC News read that is not stale.
+  function newsFacts(t) {
+    const v = newsSource.view(t);
+    return v.world && { fresh: !v.stale, story: v.world.story, since: newsLead?.since ?? t };
+  }
+
   // The exceptions board: the rules on fresh data only (live See It Done that is not stale,
   // Home Assistant connected with a token), plus any the test hook raised.
   function exceptionsView() {
@@ -304,6 +332,7 @@ export async function startFeed({
       facts,
       parcel: parcel && { at: parcel.at, image: parcelStill?.at === parcel.at ? `/parcel?at=${parcel.at}` : null },
       factory: factoryFacts(t.getTime()),
+      news: newsFacts(t.getTime()),
     });
     const tests = [...forced].map(([id, since]) => RULES[id](SCENARIOS[id](t, new Date(since)))).filter(Boolean);
     // urgent: ranked above rain, so it stays bright in the evening dim and shows in call mode.
@@ -636,6 +665,11 @@ export async function startFeed({
     if (flowDue) flowAskedAt = t;
     const flowAsked = !flowDue ? null : githubConfigured ? fetchFlow(githubUrl, env.GITHUB_TOKEN, new Date(t)) : Promise.resolve(flowFixture());
     flowAsked?.catch(() => {}); // awaited below
+    // BBC News every 5 minutes, failures included.
+    const newsDue = newsUrl != null && (newsAskedAt == null || t - newsAskedAt >= NEWS_MS);
+    if (newsDue) newsAskedAt = t;
+    const newsAsked = newsDue ? fetchNews(newsUrl) : null;
+    newsAsked?.catch(() => {}); // awaited below
     try {
       const raw = sidConfigured ? await fetchWorld(env.SID_URL, env.SID_TOKEN) : fixture(new Date(t));
       const world = summarise(raw, new Date(t));
@@ -687,6 +721,22 @@ export async function startFeed({
       }
     } catch (err) {
       if (factorySource.fail(err, t)) log(`github: ${err.message}; keeping the last factory figures`);
+    }
+    if (newsAsked) try {
+      const read = await newsAsked;
+      const failing = newsSource.view(t).error != null;
+      newsSource.succeed(read, t);
+      if (failing) log("bbc news: reachable again");
+      const next = trackStory(newsLead, read, t);
+      if (next !== newsLead) {
+        newsLead = next;
+        log(next ? `bbc news: billboard story "${read.story.headline}"` : "bbc news: billboard empty");
+        if (newsFile) {
+          try { fs.writeFileSync(newsFile, JSON.stringify(newsLead)); } catch (err) { log(`feed: cannot save the news lead (${err.code})`); }
+        }
+      }
+    } catch (err) {
+      if (newsSource.fail(err, t)) log(`bbc news: ${err.message}; keeping the last read`);
     }
     const nextMarkets = readMarkets(t);
     if (nextMarkets.source !== markets.source) {

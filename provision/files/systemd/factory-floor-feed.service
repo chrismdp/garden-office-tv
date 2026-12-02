@@ -1,5 +1,5 @@
 [Unit]
-Description=Factory Floor feed (world page, Home Assistant, See It Done and GitHub relay, 127.0.0.1 only)
+Description=Factory Floor feed (world page, Home Assistant, See It Done, GitHub and BBC News relay, 127.0.0.1 only)
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -15,6 +15,8 @@ EnvironmentFile=-/etc/factory-floor/sid.env
 EnvironmentFile=-/etc/factory-floor/github.env
 EnvironmentFile=-/etc/factory-floor/home.env
 Environment=FEED_PORT=4180
+# The BBC News homepage, read every 5 minutes for a major story in its billboard.
+Environment=NEWS_URL=https://www.bbc.co.uk/news
 StateDirectory=factory-floor
 ExecStart=/usr/bin/node /opt/factory-floor/feed/server.js
 Restart=always
