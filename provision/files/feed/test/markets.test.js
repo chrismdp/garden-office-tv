@@ -1,4 +1,4 @@
-// How the portfolio is doing (today, the week and all time, for the total and each account, and
+// How the portfolio is doing (today, the week and all time, for each account, and
 // the day's big movers): the real file on chris-mini when it is there and fresh, the sample
 // otherwise.
 import { test } from "node:test";
@@ -16,7 +16,6 @@ const file = (fetchedAt, extra = {}) => JSON.stringify({
   ],
   history: [0.5, -0.4], movers: [{ name: "Tencent", day_change_pct: -6.2 }], headline: null, ...extra,
 });
-const noFigures = { week: null, day: null, allTime: null };
 
 test("marketsFrom uses the file while it is fresh", () => {
   const m = marketsFrom(file("2026-11-27T22:00:08Z"), now);
@@ -24,7 +23,6 @@ test("marketsFrom uses the file while it is fresh", () => {
   assert.equal(m.data.total.day_change_pct, -1.234);
   assert.deepEqual(marketsView(m, now), {
     source: "live", label: "Portfolio", dayLabel: "Friday",
-    total: { week: 2.1, day: -1.2, allTime: 15 },
     accounts: [{ name: "ISA", week: 0, day: -1.3, allTime: -3.7 }, { name: "Company", week: null, day: null, allTime: 0 }],
     movers: [{ name: "Tencent", day: -6.2 }],
   });
@@ -34,28 +32,27 @@ test("marketsView rounds every figure to one decimal place, and shows what it ca
   const m = { source: "live", data: { fetched_at: "2026-11-28T09:00:00Z", total: { day_change_pct: 0.05, week_change_pct: "x", all_time_pct: -0.04 },
     accounts: [{ name: "ISA", day_change_pct: -0.04, week_change_pct: 12.349, all_time_pct: 123.45 }, { day_change_pct: 1 }, "nope", null] } };
   const v = marketsView(m, now);
-  assert.deepEqual(v.total, { week: null, day: 0.1, allTime: 0 });
+  assert.equal(v.total, undefined, "the total is not shown");
   assert.deepEqual(v.accounts, [{ name: "ISA", week: 12.3, day: 0, allTime: 123.5 }], "only accounts with a name");
 });
 
-test("a file from before the accounts were added shows the total's day alone", () => {
+test("a file from before the accounts were added shows no rows", () => {
   const m = { source: "live", data: { fetched_at: "2026-11-28T09:00:00Z", total: { day_change_pct: 0.41 }, history: [0.41] } };
   const v = marketsView(m, now);
-  assert.deepEqual(v.total, { week: null, day: 0.4, allTime: null });
   assert.deepEqual(v.accounts, []);
 });
 
 test("marketsFrom marks an old file stale: no number, no path, never the sample", () => {
   const m = marketsFrom(file("2026-11-24T22:00:00Z"), now);
   assert.equal(m.source, "stale");
-  assert.deepEqual(marketsView(m, now), { source: "stale", label: "Portfolio", dayLabel: "Today", total: noFigures, accounts: [], movers: [] });
+  assert.deepEqual(marketsView(m, now), { source: "stale", label: "Portfolio", dayLabel: "Today", accounts: [], movers: [] });
 });
 
 test("marketsFrom marks a file it cannot read stale too: a file has arrived", () => {
   for (const text of ["{not json", JSON.stringify({ fetched_at: now.toISOString() }), file("yesterday")]) {
     const m = marketsFrom(text, now);
     assert.equal(m.source, "stale", text);
-    assert.deepEqual(marketsView(m, now).total, noFigures, text);
+    assert.deepEqual(marketsView(m, now).accounts, [], text);
   }
 });
 
@@ -67,7 +64,7 @@ test("marketsFrom shows the sample only when no file has arrived, labelled as th
   assert.equal(v.label, "Portfolio · sample");
   assert.equal(v.dayLabel, "Today");
   assert.deepEqual(v.accounts.map((a) => a.name), ["ISA", "SIPP", "Company"]);
-  for (const row of [v.total, ...v.accounts]) for (const k of ["week", "day", "allTime"]) assert.equal(typeof row[k], "number", k);
+  for (const row of v.accounts) for (const k of ["week", "day", "allTime"]) assert.equal(typeof row[k], "number", k);
 });
 
 // The day's big movers: up to two holdings that moved 4% or more either way, biggest first.

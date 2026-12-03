@@ -74,7 +74,7 @@ test("without tokens the portfolio and the goals are sample data", async () => {
   try {
     const state = (await call(feed.port, "/api/state")).body;
     assert.equal(state.markets.source, "sample");
-    assert.equal(typeof state.markets.total.day, "number");
+    assert.equal(typeof state.markets.accounts[0].day, "number");
     assert.equal(state.goals.source, "sample");
     assert.equal(state.goals.ready, true);
     assert.equal(state.goals.stale, false);
@@ -241,7 +241,6 @@ test("the feed reads the investments file in its state directory: the table and 
   try {
     const state = (await call(feed.port, "/api/state")).body;
     assert.equal(state.markets.source, "live");
-    assert.deepEqual(state.markets.total, { week: -2, day: -3.1, allTime: 12 });
     assert.deepEqual(state.markets.accounts, [{ name: "ISA", week: -1.5, day: -3.3, allTime: 8 }]);
     assert.deepEqual(state.markets.movers, [{ name: "Tencent", day: -6.2 }]);
     assert.deepEqual(state.exceptions, []);
@@ -261,7 +260,7 @@ test("an old investments file shows as stale, never as the sample; no file shows
   const feed = await startFeed({ env: {}, port: 0, webRoot, stateDir, log: (l) => logs.push(l) });
   try {
     let state = (await call(feed.port, "/api/state")).body;
-    assert.deepEqual(state.markets, { source: "stale", label: "Portfolio", dayLabel: "Today", total: { week: null, day: null, allTime: null }, accounts: [], movers: [] });
+    assert.deepEqual(state.markets, { source: "stale", label: "Portfolio", dayLabel: "Today", accounts: [], movers: [] });
     assert.deepEqual(state.exceptions, []);
   } finally {
     await feed.close();

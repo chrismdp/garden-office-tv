@@ -60,18 +60,18 @@ function bigMovers(list) {
     .map((m) => ({ name: m.name, day: pct(m.move) }));
 }
 
-// What the page shows: today, the week and all time for the total and each account, to one
-// decimal place, with the table's title, the day column's heading and the big movers. A stale
-// file shows no figures, no accounts and no movers, and never the sample; the sample's
-// movers are never shown.
+// What the page shows: today, the week and all time for each account, to one decimal place,
+// with the table's title, the day column's heading and the big movers. The file's total is
+// not shown; its day move only tells a readable file. A stale file shows no accounts and no
+// movers, and never the sample; the sample's movers are never shown.
 export function marketsView(markets, now = new Date()) {
   const label = markets?.source === "sample" ? "Portfolio · sample" : "Portfolio";
-  if (markets?.source === "stale") return { source: "stale", label, dayLabel: "Today", total: figures(null), accounts: [], movers: [] };
+  if (markets?.source === "stale") return { source: "stale", label, dayLabel: "Today", accounts: [], movers: [] };
   const d = markets?.data;
   if (pct(d?.total?.day_change_pct) == null) return null;
   const accounts = named(d.accounts).map((a) => ({ name: a.name, ...figures(a) }));
   const movers = markets.source === "live" ? bigMovers(d.movers) : [];
-  return { source: markets.source, label, dayLabel: dayLabel(markets, now), total: figures(d.total), accounts, movers };
+  return { source: markets.source, label, dayLabel: dayLabel(markets, now), accounts, movers };
 }
 
 // --- When the file is fresh -----------------------------------------------------------------

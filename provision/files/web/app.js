@@ -336,7 +336,7 @@ function renderGoals(goals) {
 new ResizeObserver(() => renderGoals(state?.goals)).observe($("goals"));
 document.fonts.ready.then(() => renderGoals(state?.goals));
 
-// --- The portfolio: a row for the total and one for each account ---------------------------
+// --- The portfolio: one row for each account ----------------------------------------------
 // Today, the week and all time. A row is made once per name and kept; a cell fades in briefly
 // when its figure changes, like the numbers above. Under the table, the day's big movers.
 const FIGURES = ["day", "week", "allTime"];
@@ -374,7 +374,7 @@ function renderPortfolio(m) {
   setText(title, m?.label ?? "Portfolio");
   setText(markets.querySelector("thead .day"), m?.dayLabel ?? "Today");
   const body = markets.querySelector("tbody");
-  const rows = [["Total", m?.total], ...(m?.accounts ?? []).map((a) => [a.name, a])];
+  const rows = (m?.accounts ?? []).map((a) => [a.name, a]);
   rows.forEach(([name, figures], i) => {
     const tr = portfolioRow(body, name);
     for (const td of tr.querySelectorAll("td")) setFigure(td, figures?.[td.dataset.k] ?? null);

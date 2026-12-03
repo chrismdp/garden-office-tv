@@ -128,10 +128,8 @@
   #markets thead th.title { text-align: left; font-size: 24px; }
   #markets tbody th { text-align: left; font-size: 24px; color: var(--soft); letter-spacing: 0.005em; }
   #markets td { text-align: right; font-size: 29px; font-weight: 350; color: var(--soft); line-height: 46px; letter-spacing: -0.01em; }
-  /* The portfolio: today, the week and all time, for the total and each account, tinted by
-     direction: muted green up, clay down. */
-  #markets tr.total th { font-size: 26px; color: var(--ink); }
-  #markets tr.total td { font-size: 33px; font-weight: 300; color: var(--ink); line-height: 58px; letter-spacing: -0.02em; }
+  /* The portfolio: today, the week and all time, for each account, tinted by direction:
+     muted green up, clay down. */
   #markets td.up .v { color: var(--up); }
   #markets td.down .v { color: var(--down); }
   #markets td.none .v { color: var(--faint); }
@@ -355,7 +353,7 @@
         <table>
           <colgroup><col class="name"><col class="fig"><col class="fig"><col class="fig"></colgroup>
           <thead><tr><th class="title">Portfolio</th><th class="day">Today</th><th>Week</th><th>All time</th></tr></thead>
-          <tbody><tr class="total" data-name="Total"><th>Total</th></tr></tbody>
+          <tbody></tbody>
         </table>
         <div class="movers"><span class="v"></span></div>
       </div>
