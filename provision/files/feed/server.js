@@ -22,7 +22,7 @@ import { summarise, createWorldSource, fetchWorld, fetchGoals, goalsFrom } from 
 import { assignSlots, pickShown } from "./lib/slots.js";
 import { fixture, goalsFixture, factoryFixture, flowFixture } from "./lib/fixture.js";
 import {
-  fetchFactory, fetchFlow, leadTimeText, leadTimeTrend, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
+  fetchFactory, fetchFlow, leadTimeText, leadTimeTrend, mergedBehind, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
   factoryLimits, factoryOver, factoryWarning, FIGURES,
 } from "./lib/factory.js";
 import { ENTITIES, WATCHED, createDoorEvents } from "./lib/ha-events.js";
@@ -266,7 +266,8 @@ export async function startFeed({
     if (!v.world) return head;
     const shown = (w) => ({ leadTime: leadTimeText(w.leadTimeMs), merged: w.merged });
     const { today, week } = v.world;
-    return { ...head, today: shown(today), week: shown(week), trend: leadTimeTrend(today.leadTimeMs, week.leadTimeMs) };
+    return { ...head, today: shown(today), week: shown(week), trend: leadTimeTrend(today.leadTimeMs, week.leadTimeMs),
+      mergedBehind: mergedBehind(today.merged, week.merged) };
   }
   function factoryView() {
     const t = now();

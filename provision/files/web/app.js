@@ -226,7 +226,8 @@ function renderFactory(f) {
 
 // The flow line: today's lead time (the feed's words, "5 h") and merges, each with the last 7
 // days' in brackets, a faint dash when there is none. Today's lead time is green when shorter
-// than the 7 days', red when longer. Under it, the feed's warning line, empty when no stage is
+// than the 7 days', red when longer; today's merges are red when fewer than the 7 days' daily
+// average. Under it, the feed's warning line, empty when no stage is
 // piling up.
 function renderFlow(f) {
   const el = $("flow");
@@ -238,7 +239,8 @@ function renderFlow(f) {
     setCell(cell, value == null ? "–" : String(value), value == null);
     const trend = cell.dataset.w === "today" && cell.dataset.k === "leadTime" && !dim ? flow?.trend : null;
     cell.classList.toggle("faster", trend === "faster");
-    cell.classList.toggle("slower", trend === "slower");
+    const behind = cell.dataset.w === "today" && cell.dataset.k === "merged" && !dim && flow?.mergedBehind === true;
+    cell.classList.toggle("slower", trend === "slower" || behind);
   }
   const warning = f?.ready && !dim && !f.stale ? f.warning ?? "" : "";
   const v = el.querySelector(".warning .v");

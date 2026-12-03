@@ -164,6 +164,12 @@ export function leadTimeTrend(todayMs, weekMs) {
   return todayMs < weekMs ? "faster" : "slower";
 }
 
+// Today's merges are behind when fewer than the 7 days' daily average (the week's count over 7).
+export function mergedBehind(today, week) {
+  if (!Number.isFinite(today) || !Number.isFinite(week)) return false;
+  return today < week / 7;
+}
+
 // --- The control limits ---------------------------------------------------------------------
 // Shewhart's rule, as Deming taught it: a figure is out of the ordinary when it is above its
 // mean plus three standard deviations. One sample of the figures an hour, kept 14 days, gives
