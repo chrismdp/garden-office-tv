@@ -107,28 +107,30 @@
   #goals.dim .item, #goals.dim .today .item, #goals.dim .today .item.overdue, #goals.dim .over { color: var(--quiet); }
   #goals .changed { animation: changed 1400ms ease-out; }
 
-  /* The factory's flow and the portfolio: two small tables in one style. Figures right-aligned
-     in tabular numbers, in 128px columns, so the flow's two sit under the portfolio's last two. */
-  #flow table, #markets table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  #flow col.name, #markets col.name { width: auto; }
-  #flow col.fig, #markets col.fig { width: 128px; }
-  #flow th, #flow td, #markets th, #markets td { padding: 0; font-weight: 400; white-space: nowrap; }
-  #flow thead th, #markets thead th { font-size: 22px; color: var(--quiet); text-align: right; padding-bottom: 12px; letter-spacing: 0.005em; }
-  #flow thead th.title, #markets thead th.title { text-align: left; font-size: 24px; }
-  #flow tbody th, #markets tbody th { text-align: left; font-size: 24px; color: var(--soft); letter-spacing: 0.005em; }
-  #flow td, #markets td { text-align: right; font-size: 29px; font-weight: 350; color: var(--soft); line-height: 46px; letter-spacing: -0.01em; }
-  /* The flow: lead time and merges, today and over 7 days, a little tighter than the portfolio
-     so the goals keep their room. The 7-day lead time turns red over its control limit. Under
-     it, one line in the alarm red when a stage of the factory piles up past its own limit. It
-     takes no room when empty: when it comes, the table rises by a line and the goals give it up,
+  /* The factory's flow, one line: today's lead time and merges, each with the last 7 days' in
+     white brackets. Today's lead time is green when shorter than the 7 days', red when longer.
+     Under it, one line in the alarm red when a stage of the factory piles up past its own limit.
+     It takes no room when empty: when it comes, the line rises and the goals give it up,
      because an alarm is worth that. */
-  #flow thead th { padding-bottom: 4px; }
-  #flow td { line-height: 38px; }
-  #flow td.none .v { color: var(--faint); }
-  #flow td.alarm .v { color: var(--red); }
-  #flow.dim td, #flow.dim tbody th, #flow.dim td .v { color: var(--quiet); }
+  #flow .line { font-size: 24px; line-height: 38px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
+  #flow .line [data-k] .v { font-size: 29px; font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }
+  #flow .line .avg, #flow .line .avg [data-k] .v { color: var(--ink); }
+  #flow .line .sep { margin: 0 16px; }
+  #flow .line .none .v { color: var(--faint); }
+  #flow .line .faster .v { color: var(--up); }
+  #flow .line .slower .v { color: var(--red); }
+  #flow.dim .line, #flow.dim .line .avg, #flow.dim .line [data-k] .v { color: var(--quiet); }
   #flow .warning:has(> .v:empty) { display: none; }
   #flow .warning { height: 30px; margin-top: 2px; font-size: 22px; line-height: 30px; color: var(--red); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The portfolio: a small table, figures right-aligned in tabular numbers in 128px columns. */
+  #markets table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #markets col.name { width: auto; }
+  #markets col.fig { width: 128px; }
+  #markets th, #markets td { padding: 0; font-weight: 400; white-space: nowrap; }
+  #markets thead th { font-size: 22px; color: var(--quiet); text-align: right; padding-bottom: 12px; letter-spacing: 0.005em; }
+  #markets thead th.title { text-align: left; font-size: 24px; }
+  #markets tbody th { text-align: left; font-size: 24px; color: var(--soft); letter-spacing: 0.005em; }
+  #markets td { text-align: right; font-size: 29px; font-weight: 350; color: var(--soft); line-height: 46px; letter-spacing: -0.01em; }
   /* The portfolio: today, the week and all time, for the total and each account, tinted by
      direction: muted green up, clay down. */
   #markets tr.total th { font-size: 26px; color: var(--ink); }
@@ -371,14 +373,7 @@
         <div class="stat" id="done" aria-hidden="true"><div class="num"><span class="v">–</span></div><div class="label">Done today</div></div>
       </div>
       <div class="stat" id="flow">
-        <table>
-          <colgroup><col class="name"><col class="fig"><col class="fig"></colgroup>
-          <thead><tr><th class="title">Factory</th><th>Today</th><th>7 days</th></tr></thead>
-          <tbody>
-            <tr><th>Lead time</th><td data-w="today" data-k="leadTime"><span class="v">–</span></td><td data-w="week" data-k="leadTime"><span class="v">–</span></td></tr>
-            <tr><th>Merged</th><td data-w="today" data-k="merged"><span class="v">–</span></td><td data-w="week" data-k="merged"><span class="v">–</span></td></tr>
-          </tbody>
-        </table>
+        <div class="line"><span class="k">Lead time</span> <span data-w="today" data-k="leadTime"><span class="v">–</span></span> <span class="avg">(<span data-w="week" data-k="leadTime"><span class="v">–</span></span>)</span><span class="sep">·</span><span class="k">Merged</span> <span data-w="today" data-k="merged"><span class="v">–</span></span> <span class="avg">(<span data-w="week" data-k="merged"><span class="v">–</span></span>)</span></div>
         <div class="warning"><span class="v"></span></div>
       </div>
       <div class="stat" id="markets">

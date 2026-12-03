@@ -157,6 +157,13 @@ export function leadTimeText(ms) {
   return `${(ms / (24 * H)).toFixed(1)} d`;
 }
 
+// Today's lead time against the 7 days': "faster" when shorter, "slower" when longer, null when
+// they are the same or either is missing (no issue closed in that window).
+export function leadTimeTrend(todayMs, weekMs) {
+  if (!Number.isFinite(todayMs) || !Number.isFinite(weekMs) || todayMs === weekMs) return null;
+  return todayMs < weekMs ? "faster" : "slower";
+}
+
 // --- The control limits ---------------------------------------------------------------------
 // Shewhart's rule, as Deming taught it: a figure is out of the ordinary when it is above its
 // mean plus three standard deviations. One sample of the figures an hour, kept 14 days, gives
@@ -218,7 +225,7 @@ export function factoryOver(figures, limits) {
   return Object.fromEntries(FIGURES.map((k) => [k, isOver(figures[k], limits[k])]));
 }
 
-// The one quiet line under the flow table: each stage over its limit, the one furthest over
+// The one quiet line under the flow line: each stage over its limit, the one furthest over
 // first, at most two, "Ready piling up · 14, usually 8", where usually is the rounded mean.
 // Empty when no stage is over.
 export function factoryWarning(figures, limits) {

@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  fetchFactory, fetchFlow, flowWindows, leadTimeText, recordFactorySample, migrateFactoryHistory,
+  fetchFactory, fetchFlow, flowWindows, leadTimeText, leadTimeTrend, recordFactorySample, migrateFactoryHistory,
   factoryLimits, factoryOver, factoryWarning, FIGURES, STAGES,
 } from "../lib/factory.js";
 import { factoryFixture, flowFixture } from "../lib/fixture.js";
@@ -216,6 +216,15 @@ test("fetchFlow fails on an HTTP error, naming the status and never the token", 
   } finally {
     await gh.close();
   }
+});
+
+test("leadTimeTrend: today's lead time against the 7 days', faster or slower, and nothing without both", () => {
+  const H = 60 * 60_000;
+  assert.equal(leadTimeTrend(11 * H, 31 * H), "faster");
+  assert.equal(leadTimeTrend(40 * H, 31 * H), "slower");
+  assert.equal(leadTimeTrend(31 * H, 31 * H), null, "the same is neither");
+  assert.equal(leadTimeTrend(null, 31 * H), null, "no issue closed today");
+  assert.equal(leadTimeTrend(11 * H, null), null);
 });
 
 test("leadTimeText: minutes under an hour, hours under 48, then days to one decimal", () => {

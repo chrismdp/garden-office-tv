@@ -22,7 +22,7 @@ import { summarise, createWorldSource, fetchWorld, fetchGoals, goalsFrom } from 
 import { assignSlots, pickShown } from "./lib/slots.js";
 import { fixture, goalsFixture, factoryFixture, flowFixture } from "./lib/fixture.js";
 import {
-  fetchFactory, fetchFlow, leadTimeText, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
+  fetchFactory, fetchFlow, leadTimeText, leadTimeTrend, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
   factoryLimits, factoryOver, factoryWarning, FIGURES,
 } from "./lib/factory.js";
 import { ENTITIES, WATCHED, createDoorEvents } from "./lib/ha-events.js";
@@ -58,7 +58,7 @@ const FORECAST_MS = 15 * 60_000;
 // the feed stays well inside the search limit Chris's account shares with the build factory.
 const FACTORY_MS = 5 * 60_000;
 const FACTORY_STALE_MS = 15 * 60_000;
-// The factory's flow table: read every 15 minutes, stale after 30 without a good read.
+// The factory's flow line: read every 15 minutes, stale after 30 without a good read.
 const FLOW_MS = 15 * 60_000;
 const FLOW_STALE_MS = 30 * 60_000;
 // BBC News's homepage, for a major story in its billboard (lib/news.js): read every 5 minutes,
@@ -255,7 +255,7 @@ export async function startFeed({
 
   // The factory: what waits on Chris and what is stuck, the five stages (never drawn as
   // numbers), which live figures are over their control limit and the warning line (never for
-  // stale or sample figures), and the flow table.
+  // stale or sample figures), and the flow line.
   function liveFlow(t) {
     const v = flowSource.view(t);
     return githubConfigured && !v.stale ? v.world : null;
@@ -265,7 +265,8 @@ export async function startFeed({
     const head = { stale: v.stale, ready: Boolean(v.world) };
     if (!v.world) return head;
     const shown = (w) => ({ leadTime: leadTimeText(w.leadTimeMs), merged: w.merged });
-    return { ...head, today: shown(v.world.today), week: shown(v.world.week) };
+    const { today, week } = v.world;
+    return { ...head, today: shown(today), week: shown(week), trend: leadTimeTrend(today.leadTimeMs, week.leadTimeMs) };
   }
   function factoryView() {
     const t = now();

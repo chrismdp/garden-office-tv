@@ -205,7 +205,7 @@ function renderOffice(home) {
   setText(heater.querySelector(".l"), o?.heater?.on === false ? "Heater off" : "Heater");
 }
 
-// --- The build factory: two figures beside the decisions, the flow table and its warning ----
+// --- The build factory: two figures beside the decisions, the flow line and its warning -----
 // Each figure changes with the same brief fade as the big numbers. "Needs me" above 0 is green,
 // like the decisions; "Stuck" above 0, or "Needs me" over its control limit, is red. Stale or
 // sample figures stay grey, as the decisions do.
@@ -224,19 +224,21 @@ function renderFactory(f) {
   renderFlow(f);
 }
 
-// The flow table: lead time (the feed's words, "5 h") and pull requests merged, today and over
-// 7 days, each a faint dash when there is none. The 7-day lead time is red over its control
-// limit. Under it, the feed's warning line, empty when no stage is piling up.
+// The flow line: today's lead time (the feed's words, "5 h") and merges, each with the last 7
+// days' in brackets, a faint dash when there is none. Today's lead time is green when shorter
+// than the 7 days', red when longer. Under it, the feed's warning line, empty when no stage is
+// piling up.
 function renderFlow(f) {
   const el = $("flow");
   const flow = f?.flow;
   const dim = f?.source === "sample" || Boolean(flow?.stale);
   el.classList.toggle("dim", dim);
-  for (const td of el.querySelectorAll("td")) {
-    const value = flow?.ready ? flow[td.dataset.w]?.[td.dataset.k] : null;
-    setCell(td, value == null ? "–" : String(value), value == null);
-    const over = td.dataset.w === "week" && td.dataset.k === "leadTime" && f?.over?.leadTime === true;
-    td.classList.toggle("alarm", over && !dim && value != null);
+  for (const cell of el.querySelectorAll("[data-k]")) {
+    const value = flow?.ready ? flow[cell.dataset.w]?.[cell.dataset.k] : null;
+    setCell(cell, value == null ? "–" : String(value), value == null);
+    const trend = cell.dataset.w === "today" && cell.dataset.k === "leadTime" && !dim ? flow?.trend : null;
+    cell.classList.toggle("faster", trend === "faster");
+    cell.classList.toggle("slower", trend === "slower");
   }
   const warning = f?.ready && !dim && !f.stale ? f.warning ?? "" : "";
   const v = el.querySelector(".warning .v");
