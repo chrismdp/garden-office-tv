@@ -1,0 +1,123 @@
+diff --git a/renderers/video_renderer.c b/renderers/video_renderer.c
+index ea38b78..a9a9aaf 100644
+--- a/renderers/video_renderer.c
++++ b/renderers/video_renderer.c
+@@ -195,6 +195,109 @@ static const char jpeg_caps[]="image/jpeg";
+ static const char h264_caps[]="video/x-h264,stream-format=(string)byte-stream,alignment=(string)au";
+ static const char h265_caps[]="video/x-h265,stream-format=(string)byte-stream,alignment=(string)au";
+ 
++/* Factory Floor: YouTube pads the end of each MPEG-TS segment of a cast with video packets
++   whose adaptation field fills the whole packet (no payload), so the continuity counter reaches
++   15 and the next segment can start at 0. GStreamer's tsdemux does not count packets without
++   payload, so it sees a gap at every segment join, throws away the packet that begins the
++   segment's first frame (the IDR) and the decoder smears the picture until the next IDR. This
++   probe on tsdemux's input renumbers each stream's counter as if the padding were not there. */
++typedef struct {
++    guint8 delta[8192];   /* per PID: padding packets seen so far, modulo 16 */
++    guint pos;            /* position in the current 188-byte packet of the next byte */
++    guint pid;
++    guint8 afc;
++    gboolean synced;
++} ts_cc_fix_t;
++
++static void ts_cc_fix_bytes(ts_cc_fix_t *fix, guint8 *data, gsize size) {
++    gsize i = 0;
++    while (i < size && fix->synced) {
++        switch (fix->pos) {
++        case 0:
++            if (data[i] != 0x47) {
++                fix->synced = FALSE;   /* wait for the start of the next segment */
++                return;
++            }
++            break;
++        case 1:
++            fix->pid = (data[i] & 0x1f) << 8;
++            break;
++        case 2:
++            fix->pid |= data[i];
++            break;
++        case 3:
++            fix->afc = (data[i] >> 4) & 3;
++            if ((fix->afc & 1) && fix->delta[fix->pid]) {
++                data[i] = (data[i] & 0xf0) | ((data[i] - fix->delta[fix->pid]) & 0x0f);
++            }
++            break;
++        case 4:
++            if (fix->afc == 3 && data[i] >= 183) {
++                fix->delta[fix->pid] = (fix->delta[fix->pid] + 1) & 0x0f;
++            }
++            break;
++        }
++        i++;
++        fix->pos++;
++        if (fix->pos >= 5) {
++            gsize skip = MIN(188 - fix->pos, size - i);
++            i += skip;
++            fix->pos += skip;
++            if (fix->pos == 188) {
++                fix->pos = 0;
++            }
++        }
++    }
++}
++
++static gboolean ts_cc_fix_buffer(ts_cc_fix_t *fix, GstBuffer **buffer) {
++    GstMapInfo map;
++    if (GST_BUFFER_OFFSET(*buffer) == 0) {
++        /* each segment starts on a packet boundary */
++        fix->pos = 0;
++        fix->synced = TRUE;
++    }
++    if (!fix->synced) {
++        return TRUE;
++    }
++    *buffer = gst_buffer_make_writable(*buffer);
++    if (gst_buffer_map(*buffer, &map, GST_MAP_READWRITE)) {
++        ts_cc_fix_bytes(fix, map.data, map.size);
++        gst_buffer_unmap(*buffer, &map);
++    }
++    return TRUE;
++}
++
++static gboolean ts_cc_fix_list_item(GstBuffer **buffer, guint idx, gpointer user_data) {
++    return ts_cc_fix_buffer((ts_cc_fix_t *) user_data, buffer);
++}
++
++static GstPadProbeReturn ts_cc_fix_probe(GstPad *pad, GstPadProbeInfo *info, gpointer user_data) {
++    ts_cc_fix_t *fix = (ts_cc_fix_t *) user_data;
++    if (info->type & GST_PAD_PROBE_TYPE_BUFFER) {
++        GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
++        ts_cc_fix_buffer(fix, &buffer);
++        GST_PAD_PROBE_INFO_DATA(info) = buffer;
++    } else if (info->type & GST_PAD_PROBE_TYPE_BUFFER_LIST) {
++        GstBufferList *list = gst_buffer_list_make_writable(GST_PAD_PROBE_INFO_BUFFER_LIST(info));
++        gst_buffer_list_foreach(list, ts_cc_fix_list_item, fix);
++        GST_PAD_PROBE_INFO_DATA(info) = list;
++    }
++    return GST_PAD_PROBE_OK;
++}
++
++static void ts_cc_fix_on_element(GstBin *bin, GstBin *sub_bin, GstElement *element, gpointer user_data) {
++    GstElementFactory *factory = gst_element_get_factory(element);
++    if (factory && !g_strcmp0(GST_OBJECT_NAME(factory), "tsdemux")) {
++        GstPad *sink = gst_element_get_static_pad(element, "sink");
++        if (sink) {
++            gst_pad_add_probe(sink, GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_BUFFER_LIST,
++                              ts_cc_fix_probe, g_new0(ts_cc_fix_t, 1), g_free);
++            gst_object_unref(sink);
++        }
++    }
++}
++
+ GstElement *make_video_sink(const char *videosink, const char *videosink_options) {
+     /* used to build a videosink for playbin, using the user-specified string "videosink" */ 
+     if (strchr(videosink_options, '!')) {
+@@ -374,6 +477,8 @@ void video_renderer_init(logger_t *render_logger, const char *server_name, video
+             flags |= GST_PLAY_FLAG_BUFFERING;    // set by default in playbin3, but not in playbin2; is it needed?
+             g_object_set(renderer_type[i]->pipeline, "flags", flags, NULL);
+             g_object_set(renderer_type[i]->pipeline, "volume", hls_volume_level, NULL);
++            g_signal_connect(renderer_type[i]->pipeline, "deep-element-added",
++                             G_CALLBACK(ts_cc_fix_on_element), NULL);
+             //g_object_set (G_OBJECT (renderer_type[i]->pipeline), "uri", uri, NULL);
+         } else {
+             bool jpeg_pipeline = false;

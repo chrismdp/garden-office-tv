@@ -96,8 +96,8 @@ else
   rm -rf "$build_dir"
   sudo -u "$kiosk_user" -H mkdir -p "$build_dir"
   install -o "$kiosk_user" -m 644 "$files/uxplay/PKGBUILD" "$build_dir/PKGBUILD"
-  for p in playbin-videosink-bin.patch mirror-timestamps.patch cast-stop-to-mirror.patch; do
-    install -o "$kiosk_user" -m 644 "$files/uxplay/$p" "$build_dir/$p"
+  for p in "$files"/uxplay/*.patch; do
+    install -o "$kiosk_user" -m 644 "$p" "$build_dir/${p##*/}"
   done
   sudo -u "$kiosk_user" -H bash -c "cd '$build_dir' && makepkg -s --noconfirm"
   pkg="$(find "$build_dir" -maxdepth 1 -name "uxplay-$uxplay_want-*.pkg.tar.zst" ! -name '*debug*' | head -n 1)"

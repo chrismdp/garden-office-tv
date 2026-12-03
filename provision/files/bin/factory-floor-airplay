@@ -38,14 +38,16 @@ export LANG=en_GB.UTF-8
 # playbin2 ("-hls 2") deadlocks on that seek whenever the playlist carries its audio separately,
 # as YouTube's does, so this uses playbin3 (plain -hls). YouTube's playlist mixes H.264 in MPEG-TS
 # with VP9 in MP4; after the seek playbin3 was handed TS data in its MP4 reader and stopped, so
-# -custom offers only H.264. It also caps it at 720p: where one of YouTube's TS segments joins the
-# next, the decoder sometimes loses a reference frame and smears the picture until the next
-# scene cut, 4 times a minute at 1080p and once at 720p (1 December 2026, UxPlay 1.74 and
-# GStreamer 1.28.9). No -fs: cage
-# already makes every window fill the screen, and 1.73.7 crashed with -fs and -hls.
+# -custom offers only H.264. It also caps it at 720p, which cut down the smearing at YouTube's
+# segment joins before its cause was found. YouTube pads the end of every TS segment with
+# packets that carry no picture data, and GStreamer's tsdemux took the padding for lost packets
+# and threw away the first frame of the next segment, so the picture smeared until the next
+# full frame. Our patch (youtube-ts-continuity.patch) renumbers the packets as if the padding
+# were not there (3 December 2026, UxPlay 1.74 and GStreamer 1.28.9). The cap stays until a
+# real cast confirms the fix. No -fs: cage already makes every window fill the screen, and
+# 1.73.7 crashed with -fs and -hls.
 # Decode the cast's H.264 on the GPU: vah264dec, ranked above the software avdec_h264. It takes
-# uxplay from about 50% of a core to 6%, removes the late frames, and Chris saw far less
-# smearing at the segment joins (2 December 2026).
+# uxplay from about 50% of a core to 6% and removes the late frames (2 December 2026).
 export GST_PLUGIN_FEATURE_RANK=vah264dec:MAX
 
 # A mirrored screen goes to the page, not to a window: -vrtp hands the phone's H.264 to
