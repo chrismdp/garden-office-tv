@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFeed } from "../server.js";
+import { RANK } from "../lib/exceptions.js";
 import { startFakeHa } from "./fake-ha.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -90,7 +91,20 @@ test("demo mode shows only made-up data and stock photos, refuses the live pictu
     assert.deepEqual(demo.photos, ["/demo-photos/lake.jpg"]);
     assert.equal(demo.takeover.active, false, "the door stays hidden");
     assert.equal(demo.spotify, null, "nor what Chris is listening to");
-    assert.deepEqual(demo.exceptions, []);
+    assert.deepEqual(demo.exceptions, [
+      { id: "decision-d-d1", rank: RANK.decisions, text: "Which venue for the workshop?", why: "Spring Workshop", urgent: false },
+      { id: "needs-214", rank: RANK.needs, text: "#214 needs you", why: "Add a dark mode to the settings page", urgent: false },
+    ], "a made-up decision and a made-up ask");
+    assert.deepEqual(demo.factory.flow, {
+      stale: false, ready: true,
+      today: { leadTime: "6 h", merged: 3 },
+      week: { leadTime: "9 h", merged: 147, mergedPerDay: 21 },
+      year: { leadTime: "11 h", mergedPerDay: 18 },
+      trend: "faster",
+      mergedBehind: true,
+    }, "the line in both its colours");
+    assert.deepEqual(Object.keys(demo.factory).sort(), ["flow", "ready", "source", "stale", "warning"], "nothing the screen no longer shows");
+    for (const period of ["today", "week", "month"]) assert.equal(demo.goals[period].length, 3, `three goals ${period}`);
     assert.equal(demo.screen.call, false);
     for (const part of [demo.world, demo.home, demo.goals, demo.factory, demo.markets]) assert.equal(part.source, "live", "no sample mark");
     assert.equal((await call(feed.port, "/demo-photos/lake.jpg")).raw, "lake");

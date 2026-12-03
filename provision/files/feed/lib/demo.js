@@ -8,7 +8,8 @@
 
 import { summarise, goalsFrom } from "./sid.js";
 import { assignSlots, pickShown } from "./slots.js";
-import { leadTimeText, STAGES, FIGURES } from "./factory.js";
+import { leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay } from "./factory.js";
+import { decisionCards, needsCards, rankExceptions, aboveRain } from "./exceptions.js";
 import { applyEntities, homeView } from "./home.js";
 import { homeFixture } from "./home-fixture.js";
 import { marketsView } from "./markets.js";
@@ -37,9 +38,7 @@ function demoWorld(now) {
     p("d-6", "Mobile App"),
   ];
   const decisions = [
-    { id: "d-d1", question: "Which venue for the workshop?", projectId: "d-2", snoozedUntil: null },
-    { id: "d-d2", question: "Monthly or annual plans first?", projectId: "d-4", snoozedUntil: null },
-    { id: "d-d3", question: "Ship the beta on Friday?", projectId: "d-6", snoozedUntil: null },
+    { id: "d-d1", question: "Which venue for the workshop?", projectId: "d-2", createdAt: iso(t - 2 * 24 * H), snoozedUntil: null },
   ];
   const tasks = [];
   for (let i = 0; i < 9; i++) tasks.push({ id: `d-t${i}`, projectId: projects[i % 6].id, doneAt: iso(t - (12 + i * 23) * MIN) });
@@ -48,9 +47,9 @@ function demoWorld(now) {
 
 const DEMO_GOALS = [
   { id: "missed", goals: ["Send the workshop invitations"] },
-  { id: "today", goals: ["Review the onboarding prototype"] },
+  { id: "today", goals: ["Review the onboarding prototype", "Reply to the podcast invitation"] },
   { id: "week", goals: ["Interview five customers", "Publish the new pricing page", "Plan the spring workshop agenda"] },
-  { id: "month", goals: ["Launch the mobile beta", "Write two case studies"] },
+  { id: "month", goals: ["Launch the mobile beta", "Write two case studies", "Hire a part-time designer"] },
   { id: "quarter", goals: ["Run the spring workshop", "Grow the newsletter to 5,000 readers"] },
   { id: "year", goals: ["Ship version 2.0", "Speak at three conferences"] },
 ].map((g) => ({ id: g.id, goals: g.goals.map((title) => ({ title })) }));
@@ -66,23 +65,35 @@ function demoMarkets(now) {
   };
 }
 
+// The factory line in both its colours: fewer changes in the last 24 hours than the week's daily
+// average (red), and a lead time faster than the week's (green).
 function demoFactory() {
-  const queues = { new: 3, refining: 4, ready: 5, building: 2, inReview: 2 };
+  const today = { leadTimeMs: 6 * H, merged: 3 };
+  const week = { leadTimeMs: 9 * H, merged: 147 };
+  const year = { leadTimeMs: 11 * H, merged: 6570, days: 365 };
+  const shown = (w) => ({ leadTime: leadTimeText(w.leadTimeMs), merged: w.merged });
   return {
     source: "live", stale: false, ready: true,
-    needsMe: 2, stuck: 0, stuckReason: null,
-    queues: Object.fromEntries(STAGES.map((k) => [k, queues[k] ?? 0])),
-    over: Object.fromEntries(FIGURES.map((k) => [k, false])),
     warning: "",
     flow: {
       stale: false, ready: true,
-      today: { leadTime: leadTimeText(3.5 * H), merged: 4 },
-      week: { leadTime: leadTimeText(26 * H), merged: 21, mergedPerDay: 3 },
-      year: { leadTime: leadTimeText(30 * H), mergedPerDay: 2 },
-      trend: "faster",
-      mergedBehind: false,
+      today: shown(today),
+      week: { ...shown(week), mergedPerDay: mergedPerDay(week.merged) },
+      year: { leadTime: leadTimeText(year.leadTimeMs), mergedPerDay: mergedPerDay(year.merged, year.days) },
+      trend: leadTimeTrend(today.leadTimeMs, week.leadTimeMs),
+      mergedBehind: mergedBehind(today.merged, week.merged),
     },
   };
+}
+
+// The cards: a made-up decision and a made-up ask from the build factory, through the real rules.
+function demoExceptions(world, now) {
+  const projectNames = Object.fromEntries(world.projects.map((p) => [p.id, p.name]));
+  const cards = [
+    ...decisionCards({ world: { fresh: true, decisions: world.decisions, projectNames }, now }),
+    ...needsCards({ factory: { fresh: true, needs: [{ number: 214, title: "Add a dark mode to the settings page" }] } }),
+  ];
+  return rankExceptions(cards).map(({ id, rank, text, why }) => ({ id, rank, text, why, urgent: aboveRain({ rank }) }));
 }
 
 // The state the page draws in demo mode, in the shape of the feed's snapshot. photos: the
@@ -108,7 +119,7 @@ export function demoSnapshot(now, { photos = [], until = null, airplay = { on: f
         .map((p) => ({ id: p.id, name: p.name, busy: p.busy, slot: placed.slots[p.id] })),
       tasksDoneToday: world.tasksDoneToday,
     },
-    exceptions: [],
+    exceptions: demoExceptions(world, now),
     facts: { source: "live" },
     screen: { call: false, evening: null, doneToday: world.tasksDoneToday },
     markets: marketsView({ source: "live", data: demoMarkets(now) }, now),

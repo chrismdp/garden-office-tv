@@ -11,6 +11,7 @@ Provisioning and code for the office TV display on `chris-mini` (Late 2014 Mac m
 - No automatic system updates. Updates run on purpose.
 - Never change chris-mini's SSH settings, sudoers, Tailscale or network configuration from this repo.
 - Install a finished, checked build on chris-mini with `provision/apply.sh` without asking Chris first, then show him a screenshot from the TV.
+- Every change to what the screen shows also updates demo mode's made-up data in the same commit, so demo mode always shows the current layout (Chris, 3 December 2026).
 
 ## Gates
 
