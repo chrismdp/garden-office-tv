@@ -2,11 +2,10 @@
 // what waits on Chris, what is stuck, and the five stages an issue moves through, each an issue
 // search read for its total_count only, plus one list of open pull requests. Every 15 minutes:
 // the flow, how long an issue takes from opened to done and how many pull requests merged,
-// today and over the last 7 days. Read-only, with a fine-grained token that can see that one
+// over the last 24 hours and the last 7 days. Once a day: the same over the last 365 days.
+// Read-only, with a fine-grained token that can see that one
 // repository. Below that, each figure's control limit from an hourly sample of the figures, and
 // the warning line when a stage piles up past its own.
-import { londonDay } from "./sid.js";
-
 export const GITHUB_API = "https://api.github.com";
 const REPO = "chrismdp/seeitdone";
 
@@ -92,21 +91,21 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch) {
 // --- The flow: lead time and merges, today and over the last 7 days -------------------------
 
 const H = 60 * 60_000;
-const WEEK_MS = 7 * 24 * H;
+const DAY_MS = 24 * H;
+const WEEK_MS = 7 * DAY_MS;
 const PER_PAGE = 100;
 const MOST = 1000; // GitHub's search gives no more than this
 
-// Today starts at midnight London time; the week is the last 7 x 24 hours. GitHub's date
-// qualifiers are UTC dates, so `since` is the UTC date of the earlier start, and the items are
-// then filtered exactly by their timestamps.
+// The last 24 hours and the last 7 x 24 hours. GitHub's date qualifiers are UTC dates, so
+// `since` is the UTC date of the week's start, and the items are then filtered exactly by their
+// timestamps.
 export function flowWindows(now) {
-  const day = londonDay(now);
-  const utcMidnight = Date.parse(`${day}T00:00:00Z`);
-  // In summer, midnight in London is 23:00 UTC the day before.
-  const today = londonDay(new Date(utcMidnight - H)) === day ? utcMidnight - H : utcMidnight;
-  const week = now.getTime() - WEEK_MS;
-  return { today, week, since: new Date(Math.min(today, week)).toISOString().slice(0, 10) };
+  const t = now.getTime();
+  const week = t - WEEK_MS;
+  return { today: t - DAY_MS, week, since: utcDate(week) };
 }
+
+const utcDate = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 // Every item a search finds, a page of 100 at a time.
 async function searchAll(base, token, fetchImpl, query) {
@@ -146,6 +145,62 @@ export async function fetchFlow(baseUrl, token, now, fetchImpl = fetch) {
   return { today: windowFrom(w.today), week: windowFrom(w.week) };
 }
 
+// --- The year ------------------------------------------------------------------------------
+// The last 365 days, read once a day. The merges are one search's total_count, oldest first, so
+// the first merge gives how many days the factory has been merging (at least 1, at most 365).
+// The closes are read in chunks of 28 UTC days, a chunk with more than GitHub's 1000 results
+// split in two, with a pause before every request after the first, so a day's read stays well
+// inside the 30 searches a minute the queues share.
+const YEAR_DAYS = 365;
+const CHUNK_DAYS = 28;
+export const YEAR_PAUSE_MS = 4000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function fetchYear(baseUrl, token, now, { fetchImpl = fetch, pause = sleep, pauseMs = YEAR_PAUSE_MS } = {}) {
+  const base = baseUrl.replace(/\/+$/, "");
+  const t = now.getTime();
+  const from = t - YEAR_DAYS * DAY_MS;
+  let asked = 0;
+  const get = async (query, params) => {
+    if (asked++ > 0) await pause(pauseMs);
+    const body = await getJson(searchUrl(base, query, params), "search", token, fetchImpl);
+    if (!Number.isInteger(body?.total_count) || !Array.isArray(body.items)) throw new Error("GitHub search has no items");
+    return body;
+  };
+
+  const merges = await get(`is:pr is:merged merged:>=${utcDate(from)}`, "per_page=1&sort=created&order=asc");
+  const firstAt = Date.parse(merges.items[0]?.pull_request?.merged_at ?? merges.items[0]?.closed_at);
+  const days = Number.isFinite(firstAt) ? Math.min(YEAR_DAYS, Math.max(1, (t - firstAt) / DAY_MS)) : null;
+
+  const took = [];
+  const readChunk = async (startMs, endMs) => {
+    const query = `is:issue is:closed reason:completed closed:${utcDate(startMs)}..${utcDate(endMs)}`;
+    const items = [];
+    for (let page = 1; ; page++) {
+      const body = await get(query, `per_page=${PER_PAGE}&page=${page}`);
+      if (page === 1 && body.total_count > MOST && endMs > startMs) {
+        const mid = startMs + Math.floor((endMs - startMs) / DAY_MS / 2) * DAY_MS;
+        await readChunk(startMs, mid);
+        await readChunk(mid + DAY_MS, endMs);
+        return;
+      }
+      items.push(...body.items);
+      if (body.items.length < PER_PAGE || items.length >= Math.min(body.total_count, MOST)) break;
+    }
+    for (const i of items) {
+      const at = Date.parse(i?.closed_at);
+      const ms = at - Date.parse(i?.created_at);
+      if (at >= from && at <= t && Number.isFinite(ms)) took.push(ms);
+    }
+  };
+  const first = Date.parse(utcDate(from));
+  const last = Date.parse(utcDate(t));
+  for (let start = first; start <= last; start += CHUNK_DAYS * DAY_MS) {
+    await readChunk(start, Math.min(last, start + (CHUNK_DAYS - 1) * DAY_MS));
+  }
+  return { leadTimeMs: median(took), merged: merges.total_count, days };
+}
+
 // A lead time as the screen shows it: minutes under an hour ("40 m"), hours under 48 ("5 h"),
 // then days to one decimal ("2.3 d"); null when there is none.
 export function leadTimeText(ms) {
@@ -164,9 +219,9 @@ export function leadTimeTrend(todayMs, weekMs) {
   return todayMs < weekMs ? "faster" : "slower";
 }
 
-// The 7 days' merges as a daily average, to a whole number, for the screen's bracket.
-export function mergedPerDay(week) {
-  return Number.isFinite(week) ? Math.round(week / 7) : null;
+// Merges as a daily average over a number of days (the week's 7 unless given), to a whole number.
+export function mergedPerDay(merged, days = 7) {
+  return Number.isFinite(merged) && Number.isFinite(days) && days > 0 ? Math.round(merged / days) : null;
 }
 
 // Today's merges are behind when fewer than the 7 days' daily average (the week's count over 7).

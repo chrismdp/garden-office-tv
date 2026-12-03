@@ -31,8 +31,9 @@ const M = 60_000;
 const H = 60 * M;
 const NONE_OVER = Object.fromEntries(FIGURES.map((k) => [k, false]));
 const T0 = Date.parse("2026-12-01T10:00:00Z");
-const flowAsks = (gh) => gh.requests.filter((r) => r.params.q?.includes("is:closed") && r.params.page === "1").length;
-const github = (gh, extra = {}) => ({ GITHUB_TOKEN: "gh-token", GITHUB_API_URL: gh.url, ...extra });
+const flowAsks = (gh) => gh.requests.filter((r) => r.params.q?.includes("is:closed") && !r.params.q.includes("..") && r.params.page === "1").length;
+const yearAsks = (gh) => gh.requests.filter((r) => r.params.q?.includes("is:merged") && r.params.sort === "created").length;
+const github = (gh, extra = {}) => ({ GITHUB_TOKEN: "gh-token", GITHUB_API_URL: gh.url, GITHUB_PAUSE_MS: "0", ...extra });
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "factory-flow-"));
 // 24 hourly samples ending an hour before T0, every figure from `values`.
 const seeded = (values) => Array.from({ length: 24 }, (_, i) => ({
@@ -50,6 +51,7 @@ test("with a GitHub token the feed shows Needs me, Stuck, the queues and the flo
   const logs = [];
   const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => T0 });
   try {
+    await feed.yearRead();
     const s = await state(feed.port);
     assert.deepEqual(s.factory, {
       source: "live", stale: false, ready: true,
@@ -61,6 +63,7 @@ test("with a GitHub token the feed shows Needs me, Stuck, the queues and the flo
         stale: false, ready: true,
         today: { leadTime: "5 h", merged: 1 },
         week: { leadTime: "30 h", merged: 3, mergedPerDay: 0 },
+        year: { leadTime: "30 h", mergedPerDay: 1 }, // 3 merges in the 2.1 days since the first
         trend: "faster",
         mergedBehind: false,
       },
@@ -87,6 +90,57 @@ test("the flow table is read every 15 minutes, not every minute", async () => {
     t = T0 + 15 * M;
     await feed.poll();
     assert.equal(flowAsks(gh), 2, "again at 15 minutes");
+  } finally {
+    await feed.close();
+    await gh.close();
+  }
+});
+
+test("the year is read once a day, at the start and 24 hours on", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS, merged: [mergedPull("2026-12-01T08:00:00Z")] });
+  let t = T0;
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: () => {}, now: () => t });
+  try {
+    await feed.yearRead();
+    assert.equal(yearAsks(gh), 1, "asked once at the start");
+    for (const at of [15 * M, 6 * H, 23 * H + 59 * M]) { t = T0 + at; await feed.poll(); await feed.yearRead(); }
+    assert.equal(yearAsks(gh), 1, "not again within the day");
+    t = T0 + 24 * H;
+    await feed.poll();
+    await feed.yearRead();
+    assert.equal(yearAsks(gh), 2, "again a day on");
+  } finally {
+    await feed.close();
+    await gh.close();
+  }
+});
+
+test("a failed year read keeps the last year's figures, is logged once, and is tried again an hour later", async () => {
+  const gh = await startFakeGithub({ counts: LIVE_COUNTS, closed: [closedIssue("2026-11-20T09:00:00Z", 20)], merged: [mergedPull("2026-11-20T08:00:00Z")] });
+  let t = T0;
+  const logs = [];
+  const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => t });
+  try {
+    await feed.yearRead();
+    const good = (await state(feed.port)).factory.flow.year;
+    assert.deepEqual(good, { leadTime: "20 h", mergedPerDay: 0 });
+    gh.failListsWith = 502;
+    t = T0 + 24 * H;
+    await feed.poll();
+    await feed.yearRead();
+    t = T0 + 24 * H + 30 * M;
+    await feed.poll();
+    await feed.yearRead();
+    assert.deepEqual((await state(feed.port)).factory.flow.year, good, "the last good year stays up");
+    assert.equal(yearAsks(gh), 2, "not tried again within the hour");
+    assert.equal(logs.filter((l) => l.startsWith("github year:")).length, 1, "the failure is logged once");
+    gh.failListsWith = null;
+    gh.closed = [closedIssue("2026-11-20T09:00:00Z", 40)];
+    t = T0 + 25 * H;
+    await feed.poll();
+    await feed.yearRead();
+    assert.equal(yearAsks(gh), 3, "tried again an hour on");
+    assert.equal((await state(feed.port)).factory.flow.year.leadTime, "40 h");
   } finally {
     await feed.close();
     await gh.close();

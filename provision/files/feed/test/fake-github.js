@@ -6,6 +6,8 @@ import http from "node:http";
 
 const REPO = " repo:chrismdp/seeitdone";
 const CLOSED = /^is:issue is:closed reason:completed closed:>=(\d{4}-\d{2}-\d{2})$/;
+const CLOSED_RANGE = /^is:issue is:closed reason:completed closed:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/;
+const MOST = 1000; // as GitHub: no page past the first 1000 results
 const MERGED = /^is:pr is:merged merged:>=(\d{4}-\d{2}-\d{2})$/;
 
 export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [] } = {}) {
@@ -30,14 +32,21 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
       // As GitHub: an issue search must say whether it wants issues or pull requests.
       if (!/(^| )is:(issue|pr|pull-request)( |$)/.test(q)) return send(422, { message: "Query must include 'is:issue' or 'is:pull-request'" });
       const bare = q.endsWith(REPO) ? q.slice(0, -REPO.length) : null;
-      const listed = bare && (CLOSED.exec(bare) ? ["closed", CLOSED.exec(bare)[1]] : MERGED.exec(bare) ? ["merged", MERGED.exec(bare)[1]] : null);
+      const range = bare && CLOSED_RANGE.exec(bare);
+      const listed = bare && (range ? ["closed", range[1], range[2]]
+        : CLOSED.exec(bare) ? ["closed", CLOSED.exec(bare)[1], "9999-12-31"]
+        : MERGED.exec(bare) ? ["merged", MERGED.exec(bare)[1], "9999-12-31"] : null);
       if (listed) {
         if (fake.failListsWith) return send(fake.failListsWith, { message: "Server Error" });
-        const [list, since] = listed;
+        const [list, since, until] = listed;
         const when = (item) => (list === "closed" ? item.closed_at : item.pull_request?.merged_at ?? item.closed_at);
-        const all = fake[list].filter((item) => when(item).slice(0, 10) >= since);
+        const all = fake[list].filter((item) => when(item).slice(0, 10) >= since && when(item).slice(0, 10) <= until);
+        if (url.searchParams.get("sort") === "created" && url.searchParams.get("order") === "asc") {
+          all.sort((a, b) => (a.created_at ?? when(a)).localeCompare(b.created_at ?? when(b)));
+        }
         const perPage = Number(url.searchParams.get("per_page") ?? 30);
         const page = Number(url.searchParams.get("page") ?? 1);
+        if ((page - 1) * perPage >= MOST) return send(422, { message: "Only the first 1000 search results are available" });
         return send(200, { total_count: all.length, incomplete_results: false, items: all.slice((page - 1) * perPage, page * perPage) });
       }
       if (!(q in fake.counts)) return send(422, { message: `unexpected query ${q}` });

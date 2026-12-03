@@ -20,9 +20,9 @@ import { fileURLToPath } from "node:url";
 import { initialTakeover, stepTakeover, viewTakeover, nextTakeoverChange } from "./lib/takeover.js";
 import { summarise, createWorldSource, fetchWorld, fetchGoals, goalsFrom } from "./lib/sid.js";
 import { assignSlots, pickShown } from "./lib/slots.js";
-import { fixture, goalsFixture, factoryFixture, flowFixture } from "./lib/fixture.js";
+import { fixture, goalsFixture, factoryFixture, flowFixture, yearFixture } from "./lib/fixture.js";
 import {
-  fetchFactory, fetchFlow, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
+  fetchFactory, fetchFlow, fetchYear, YEAR_PAUSE_MS, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
   factoryLimits, factoryOver, factoryWarning, FIGURES,
 } from "./lib/factory.js";
 import { ENTITIES, WATCHED, createDoorEvents } from "./lib/ha-events.js";
@@ -61,6 +61,9 @@ const FACTORY_STALE_MS = 15 * 60_000;
 // The factory's flow line: read every 15 minutes, stale after 30 without a good read.
 const FLOW_MS = 15 * 60_000;
 const FLOW_STALE_MS = 30 * 60_000;
+// The factory's year: read once a day, and an hour after a failed read, the last good one kept.
+const YEAR_MS = 24 * 60 * 60_000;
+const YEAR_RETRY_MS = 60 * 60_000;
 // BBC News's homepage, for a major story in its billboard (lib/news.js): read every 5 minutes,
 // stale after 15 without a good read.
 const NEWS_MS = 5 * 60_000;
@@ -132,6 +135,12 @@ export async function startFeed({
   // Its flow, read every 15 minutes: the last good figures stay up, stale after 30 minutes.
   const flowSource = createWorldSource({ startedAt: now(), staleAfterMs: FLOW_STALE_MS });
   let flowAskedAt = null;
+  let year = null; // the last good year: {leadTimeMs, merged, days}
+  let yearReadAt = null; // when the last good year was read
+  let yearAskedAt = null;
+  let yearError = null;
+  let yearInFlight = Promise.resolve();
+  const yearPauseMs = Number(env.GITHUB_PAUSE_MS ?? YEAR_PAUSE_MS);
   // BBC News, read every 5 minutes when NEWS_URL is set: the last good read stays up, stale
   // after 15 minutes. news.json keeps which story leads and since when, so a restart does not
   // start a story's three hours again.
@@ -266,8 +275,14 @@ export async function startFeed({
     if (!v.world) return head;
     const shown = (w) => ({ leadTime: leadTimeText(w.leadTimeMs), merged: w.merged });
     const { today, week } = v.world;
-    return { ...head, today: shown(today), week: { ...shown(week), mergedPerDay: mergedPerDay(week.merged) }, trend: leadTimeTrend(today.leadTimeMs, week.leadTimeMs),
-      mergedBehind: mergedBehind(today.merged, week.merged) };
+    return {
+      ...head,
+      today: shown(today),
+      week: { ...shown(week), mergedPerDay: mergedPerDay(week.merged) },
+      year: year && { leadTime: leadTimeText(year.leadTimeMs), mergedPerDay: mergedPerDay(year.merged, year.days) },
+      trend: leadTimeTrend(today.leadTimeMs, week.leadTimeMs),
+      mergedBehind: mergedBehind(today.merged, week.merged),
+    };
   }
   function factoryView() {
     const t = now();
@@ -667,6 +682,23 @@ export async function startFeed({
     if (flowDue) flowAskedAt = t;
     const flowAsked = !flowDue ? null : githubConfigured ? fetchFlow(githubUrl, env.GITHUB_TOKEN, new Date(t)) : Promise.resolve(flowFixture());
     flowAsked?.catch(() => {}); // awaited below
+    // The year once a day, an hour after a failure, read apart from the poll: its requests are
+    // paced, so it takes a minute or two.
+    const yearWait = yearError || yearReadAt == null ? YEAR_RETRY_MS : YEAR_MS;
+    const yearDue = yearAskedAt == null || t - yearAskedAt >= yearWait;
+    if (yearDue) {
+      yearAskedAt = t;
+      const asked = githubConfigured ? fetchYear(githubUrl, env.GITHUB_TOKEN, new Date(t), { pauseMs: yearPauseMs }) : Promise.resolve(yearFixture());
+      yearInFlight = asked.then((read) => {
+        if (yearError) log("github year: reachable again");
+        year = read;
+        yearReadAt = t;
+        yearError = null;
+      }, (err) => {
+        if (err.message !== yearError) log(`github year: ${err.message}; keeping the last year's figures`);
+        yearError = err.message;
+      }).then(() => broadcast());
+    }
     // BBC News every 5 minutes, failures included.
     const newsDue = newsUrl != null && (newsAskedAt == null || t - newsAskedAt >= NEWS_MS);
     if (newsDue) newsAskedAt = t;
@@ -1072,6 +1104,7 @@ export async function startFeed({
   return {
     port: boundPort,
     poll, // See It Done, GitHub and the files now, rather than at the next minute
+    yearRead: () => yearInFlight, // the factory's year read in flight, settled when there is none
     async close() {
       closing = true;
       clearInterval(pollTimer);

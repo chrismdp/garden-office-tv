@@ -77,7 +77,10 @@ function demoFactory() {
     flow: {
       stale: false, ready: true,
       today: { leadTime: leadTimeText(3.5 * H), merged: 4 },
-      week: { leadTime: leadTimeText(26 * H), merged: 21 },
+      week: { leadTime: leadTimeText(26 * H), merged: 21, mergedPerDay: 3 },
+      year: { leadTime: leadTimeText(30 * H), mergedPerDay: 2 },
+      trend: "faster",
+      mergedBehind: false,
     },
   };
 }
