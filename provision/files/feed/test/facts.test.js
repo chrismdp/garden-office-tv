@@ -39,9 +39,9 @@ test("fresh facts keep only well-formed entries, with times as milliseconds", ()
     ],
     agents_waiting: [{ name: "Ada", since: "2026-11-30T09:20:00Z", what: "Reply to Sam" }, { name: "", since: "2026-11-30T09:00:00Z" }],
     posts_hot: [
-      { title: "Most AI pilots fail", since: "2026-11-30T08:00:00Z", platform: "linkedin", metric: "impressions", reach: 2400, usual: 300 },
-      { title: "x", platform: "linkedin", metric: "impressions", reach: 5, usual: 0 },
-      { title: "y", platform: "myspace", metric: "impressions", reach: 50, usual: 5 },
+      { title: "Most AI pilots fail", since: "2026-11-30T08:00:00Z", platform: "linkedin", metric: "impressions", reach: 2400, today: 900, usual: 300 },
+      { title: "x", platform: "linkedin", metric: "impressions", reach: 5, today: 5, usual: 0 },
+      { title: "y", platform: "myspace", metric: "impressions", reach: 50, today: 50, usual: 5 },
     ],
   }), now);
   assert.equal(f.source, "live");
@@ -54,7 +54,7 @@ test("fresh facts keep only well-formed entries, with times as milliseconds", ()
     departs: Date.parse("2026-11-30T13:02:00Z"), expected: null, status: "delayed", delayMin: 12, platform: "2",
   });
   assert.deepEqual(f.agentsWaiting, [{ name: "Ada", since: Date.parse("2026-11-30T09:20:00Z"), what: "Reply to Sam" }]);
-  assert.deepEqual(f.postsHot, [{ title: "Most AI pilots fail", platform: "linkedin", metric: "impressions", reach: 2400, usual: 300 }]);
+  assert.deepEqual(f.postsHot, [{ title: "Most AI pilots fail", platform: "linkedin", metric: "impressions", reach: 2400, today: 900, usual: 300 }]);
   assert.deepEqual([f.talksAway, f.buildsFailed], [[], []]);
 });
 

@@ -78,9 +78,10 @@ export function factsFrom(text, now) {
     postsHot: list(raw.posts_hot).flatMap((p) => {
       const title = words(p.title);
       const reach = num(p.reach);
+      const today = num(p.today);
       const usual = num(p.usual);
-      return title && PLATFORMS.has(p.platform) && words(p.metric) && reach != null && usual > 0
-        ? [{ title, platform: p.platform, metric: p.metric, reach, usual }] : [];
+      return title && PLATFORMS.has(p.platform) && words(p.metric) && reach != null && today != null && usual > 0
+        ? [{ title, platform: p.platform, metric: p.metric, reach, today, usual }] : [];
     }),
   };
 }

@@ -264,16 +264,17 @@ export function buildRule({ facts, now }) {
   return ex("build", `${last.what ?? "Build"} failed \u00b7 ${last.repo}`, `${day} ${clock(last.at)}${more}`);
 }
 
-// A post in its first week that the facts file names hot (three standard deviations above his
-// other posts on that platform at the same day since posting): the hottest, which comes first.
+// A post in its first week that the facts file names hot (gaining reach today three standard
+// deviations faster than his other posts there did on the same day): the hottest, which comes first.
 const PLATFORM_NAMES = { linkedin: "LinkedIn", twitter: "X", youtube: "YouTube", bluesky: "Bluesky" };
 const REACH_WORDS = { impressions: "impressions", views: "views", engagement: "likes, reposts and replies" };
 export function postRule({ facts }) {
   const hot = facts?.fresh && facts.postsHot[0];
   if (!hot) return null;
-  const reach = `${hot.reach.toLocaleString("en-GB")} ${REACH_WORDS[hot.metric] ?? hot.metric}`;
+  const gained = `+${hot.today.toLocaleString("en-GB")} ${REACH_WORDS[hot.metric] ?? hot.metric} today`;
+  const times = hot.today / hot.usual;
   return ex("post", `Taking off on ${PLATFORM_NAMES[hot.platform]} \u00b7 ${hot.title}`,
-    `${reach} \u00b7 ${(hot.reach / hot.usual).toFixed(1)}\u00d7 usual`);
+    `${gained} \u00b7 ${times >= 10 ? Math.round(times) : times.toFixed(1)}\u00d7 usual`);
 }
 
 // --- A major story on BBC News ------------------------------------------------------------

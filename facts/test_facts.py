@@ -352,14 +352,15 @@ YESTERDAY_NOON = TODAY_NOON - timedelta(days=1)
 
 
 def peers(firsts=(100, 200, 300, 400, 5000), platform='linkedin'):
-    """Five posts from 10 to 14 days ago, at noon, each growing by its first day's reach a day.
+    """Five posts from 10 to 14 days ago, at noon, each gaining its first day's reach times one on its
+    first day, times two on its second, and so on.
 
-    On their first day their reach has a median of 300 and a median distance from it of 100, so a
-    robust standard deviation of 100 x 1.4826 = 148.3 and a bar of 300 + 3 x 148.3 = 744.8. On their
-    second day everything doubles: a median of 600 and a bar of 1489.6.
+    On their first day they gain a median of 300 with a median distance from it of 100, so a robust
+    standard deviation of 100 x 1.4826 = 148.3 and a bar of 300 + 3 x 148.3 = 744.8. On their second
+    day the gains double: a median of 600 and a bar of 1489.6.
     """
-    return [post(TODAY_NOON - timedelta(days=10 + n), [r * (k + 1) for k in range(10)], title=f'old {n}',
-                 platform=platform) for n, r in enumerate(firsts)]
+    return [post(TODAY_NOON - timedelta(days=10 + n), [r * (k + 1) * (k + 2) // 2 for k in range(10)],
+                 title=f'old {n}', platform=platform) for n, r in enumerate(firsts)]
 
 
 def reading(*recent, past=None):
@@ -367,17 +368,36 @@ def reading(*recent, past=None):
 
 
 class PostsHot(unittest.TestCase):
-    def test_a_post_three_robust_sigma_above_others_on_the_same_day_is_hot(self):
+    def test_a_post_gaining_three_robust_sigma_more_than_others_on_the_same_day_is_hot(self):
         out = posts_hot(reading(post(THIS_MORNING, [745], title='Most AI pilots fail')), NOW)
         self.assertEqual(out, [{'title': 'Most AI pilots fail', 'since': '2026-11-30T06:00:00+00:00',
-                                'platform': 'linkedin', 'metric': 'impressions', 'reach': 745, 'usual': 300}])
+                                'platform': 'linkedin', 'metric': 'impressions', 'reach': 745, 'today': 745,
+                                'usual': 300}])
         self.assertEqual(posts_hot(reading(post(THIS_MORNING, [744])), NOW), [])
 
     def test_a_post_is_compared_with_others_on_the_same_day_since_posting(self):
-        # Yesterday's post is on its second day: a bar of 1489.6.
-        self.assertEqual(posts_hot(reading(post(YESTERDAY_NOON, [700, 1489])), NOW), [])
-        out = posts_hot(reading(post(YESTERDAY_NOON, [700, 1490])), NOW)
-        self.assertEqual([(p['reach'], p['usual']) for p in out], [(1490, 600)])
+        # Yesterday's post is on its second day: it needs to gain 1489.6 today.
+        self.assertEqual(posts_hot(reading(post(YESTERDAY_NOON, [700, 2189])), NOW), [])
+        out = posts_hot(reading(post(YESTERDAY_NOON, [700, 2190])), NOW)
+        self.assertEqual([(p['reach'], p['today'], p['usual']) for p in out], [(2190, 1490, 600)])
+
+    def test_a_post_that_took_off_earlier_and_has_stopped_is_not_hot(self):
+        self.assertEqual(posts_hot(reading(post(YESTERDAY_NOON, [5000, 5010])), NOW), [])
+
+    def test_a_post_must_gain_at_least_a_usual_first_day_s_reach(self):
+        # These posts gain 300 (the median) on their first day and about 1 a day after, so a gain of
+        # 60 on day 2 is far above the day's usual but is not a post taking off; 300 is.
+        flat = [post(TODAY_NOON - timedelta(days=10 + n), [r + k * (1 + n % 2) for k in range(10)], title=f'old {n}')
+                for n, r in enumerate((100, 200, 300, 400, 5000))]
+        two_days = TODAY_NOON - timedelta(days=2)
+        self.assertEqual(posts_hot(reading(post(two_days, [300, 301, 361]), past=flat), NOW), [])
+        self.assertEqual([p['today'] for p in posts_hot(reading(post(two_days, [300, 301, 601]), past=flat), NOW)],
+                         [300])
+
+    def test_a_post_with_no_number_from_yesterday_is_left_out(self):
+        late = post(YESTERDAY_NOON, [1, 9000])
+        del late['days'][YESTERDAY_NOON.date().isoformat()]
+        self.assertEqual(posts_hot(reading(late), NOW), [])
 
     def test_each_platform_is_compared_with_its_own_posts(self):
         # A big LinkedIn number is ordinary there, and 30 is big for a platform that usually gets 3.
@@ -413,7 +433,7 @@ class PostsHot(unittest.TestCase):
 
     def test_the_hottest_comes_first(self):
         out = posts_hot(reading(post(THIS_MORNING, [800], title='warm'),
-                                post(YESTERDAY_NOON, [300, 9000], title='hot')), NOW)
+                                post(YESTERDAY_NOON, [300, 9300], title='hot')), NOW)
         self.assertEqual([p['title'] for p in out], ['hot', 'warm'])
 
     def test_too_little_history_or_none_is_nothing_hot(self):

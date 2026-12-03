@@ -65,7 +65,7 @@ test("the feed reads facts.json in its state directory: the cards, their ranks, 
       },
     ],
     agents_waiting: [{ name: "Ada", since: iso(t - 35 * MIN), what: "Which venue?" }],
-    posts_hot: [{ title: "Most AI pilots fail", since: iso(t - 3 * 60 * MIN), platform: "linkedin", metric: "impressions", reach: 2400, usual: 300 }],
+    posts_hot: [{ title: "Most AI pilots fail", since: iso(t - 3 * 60 * MIN), platform: "linkedin", metric: "impressions", reach: 2400, today: 900, usual: 300 }],
   });
   const feed = await startFeed({ env: {}, port: 0, webRoot, stateDir, log: () => {}, now: () => t });
   try {

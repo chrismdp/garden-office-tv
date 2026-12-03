@@ -13,10 +13,10 @@ README ("The facts file"). Sources, all read only:
   they have been waiting for Chris (a permission prompt or a question) for 20 minutes or more.
 - builds_failed: GitHub Actions on Chris's own repos, through `gh`, leaving out the See It Done
   factory's runs on or about its build/ branches, which it mends itself.
-- posts_hot: Chris's posts in their first 7 days three standard deviations above his other posts on
-  the same platform on the same day since posting, by reach, from Zernio (zernio_read.py runs on the
-  VPS over `ssh vps`: the last 7 days at most every 15 minutes, the last 60 every 6 hours; the
-  answers are cached on this Mac). The rule is in posts_hot().
+- posts_hot: Chris's posts in their first 7 days gaining reach today three standard deviations
+  faster than his other posts on the same platform gained on the same day since posting, from
+  Zernio (zernio_read.py runs on the VPS over `ssh vps`: the last 7 days at most every 15 minutes,
+  the last 60 every 6 hours; the answers are cached on this Mac). The rule is in posts_hot().
 
 If the calendar cannot be read, nothing is written: the TV then marks the calendar stale. If
 GitHub or Zernio cannot be read, the file is written without builds or posts and the log says so.
@@ -283,38 +283,58 @@ def robust_bar(values):
 
 
 def posts_hot(reading, now):
-    """Posts in their first 7 days three robust standard deviations above Chris's other posts on the
-    same platform on the same day since posting, by reach (REACH).
+    """Posts in their first 7 days gaining reach (REACH) today three robust standard deviations
+    faster than Chris's other posts on the same platform gained on the same day since posting.
 
     A post is on day 0 on the (UTC) day it went out, day 1 the next, and so on. Zernio keeps each
-    post's reach at the end of each day, so a LinkedIn post on day 2 now is compared with where his
-    other LinkedIn posts from the last 60 days stood at the end of their day 2. Its reach now is a part
-    day, so a post is hot only once it is already past what others had by the end of that day. With
-    fewer than MIN_PEERS finished days to compare, or a median of 0, nothing is hot. Hottest first,
-    by reach over the bar.
+    post's reach at the end of each day, so a LinkedIn post on day 2 has gained its reach now less its
+    reach at the end of day 1, and is compared with what his other LinkedIn posts from the last 60
+    days gained over their whole day 2. It counts today's gain, not the total, so a post that took
+    off days ago and has stopped no longer shows; and today is a part day, so a post is hot only once
+    it has already gained more than others did in the whole day. Late in a post's week the usual
+    gain is a handful, so a post must also gain at least what his posts there usually get on their
+    first day: taking off means a launch day's reach again, not 4 impressions. With fewer than MIN_PEERS finished
+    days to compare, or a median of 0, nothing is hot. Hottest first, by today's gain over the bar.
     """
     if not reading:
         return []
     today = now.astimezone(timezone.utc).date()
     dated = [(parse({'dateTime': p['published']}).astimezone(timezone.utc).date(), p)
              for p in reading.get('posts') or [] if p.get('platform') in REACH]
+
+    def reach_by(p, date):
+        if date < parse({'dateTime': p['published']}).astimezone(timezone.utc).date():
+            return 0
+        value = (p.get('days') or {}).get(date.isoformat())
+        return value if isinstance(value, (int, float)) else None
+
+    def gained(p, start, day):
+        end, before = reach_by(p, start + timedelta(days=day)), reach_by(p, start + timedelta(days=day - 1))
+        return None if end is None or before is None else end - before
+
+    def first_days(platform):
+        return [gained(q, start, 0) for start, q in dated if q['platform'] == platform
+                and start < today and (today - start).days <= BASELINE_DAYS]
+
     out = []
     for published, p in dated:
         day = (today - published).days
-        if not 0 <= day < HOT_DAYS or not isinstance(p.get('reach'), (int, float)):
+        before = reach_by(p, today - timedelta(days=1))
+        if not 0 <= day < HOT_DAYS or not isinstance(p.get('reach'), (int, float)) or before is None:
             continue
-        others = [(q.get('days') or {}).get((start + timedelta(days=day)).isoformat())
-                  for start, q in dated
+        others = [gained(q, start, day) for start, q in dated
                   if q is not p and q['platform'] == p['platform'] and start + timedelta(days=day) < today
                   and (today - start).days <= BASELINE_DAYS]
-        others = [v for v in others if isinstance(v, (int, float))]
+        others = [v for v in others if v is not None]
         if len(others) < MIN_PEERS:
             continue
         usual, bar = robust_bar(others)
-        if usual > 0 and p['reach'] >= bar:
-            out.append((p['reach'] / bar, {'title': p['title'], 'since': iso(parse({'dateTime': p['published']})),
-                                           'platform': p['platform'], 'metric': REACH[p['platform']],
-                                           'reach': p['reach'], 'usual': usual}))
+        now_gained = p['reach'] - before
+        launch = [v for v in first_days(p['platform']) if v is not None]
+        if usual > 0 and now_gained >= bar and now_gained >= median(launch):
+            out.append((now_gained / bar, {
+                'title': p['title'], 'since': iso(parse({'dateTime': p['published']})), 'platform': p['platform'],
+                'metric': REACH[p['platform']], 'reach': p['reach'], 'today': now_gained, 'usual': usual}))
     out.sort(key=lambda pair: pair[0], reverse=True)
     return [p for _, p in out]
 
