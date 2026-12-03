@@ -99,7 +99,7 @@ And it raises or clears any exception card, with made-up data that the real rule
 
 ```
 ssh chris-mini factory-floor-test exception leave on       # leave meeting agent build rain parcel car
-ssh chris-mini factory-floor-test exception car off        #   battery talk decisions factory stuck post
+ssh chris-mini factory-floor-test exception car off        #   battery talk factory stuck post
 ssh chris-mini factory-floor-test exception clear          # take every test card down
 ```
 
@@ -110,8 +110,6 @@ And it steps the screen's modes:
 ```
 ssh chris-mini factory-floor-test call on                  # call mode; off, or auto (from the calendar)
 ssh chris-mini factory-floor-test evening done             # "Done today"; dim, off, or auto (the clock)
-ssh chris-mini factory-floor-test decisions 3              # then "decisions 0" shows the cleared moment
-ssh chris-mini factory-floor-test decisions auto           # the real count again
 ```
 
 They post to the feed's local-only test endpoints, `POST http://127.0.0.1:4180/test/door`, `/test/home`, `/test/exceptions` and `/test/screen`. A scene, test card or step stays until you change it, reset it, set it back to `auto` or the feed restarts.

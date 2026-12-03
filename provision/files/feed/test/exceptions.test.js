@@ -3,8 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  MAX_SHOWN, londonTime, carRule, batteryRule, rainRule, decisionsRule, stuckRule, factoryRule, needsCards,
-  exceptionsFrom, rankExceptions, forecastFrom, recordDecisionSample, usualOpenDecisions, RANK,
+  MAX_SHOWN, londonTime, carRule, batteryRule, rainRule, decisionCards, stuckRule, factoryRule, needsCards,
+  exceptionsFrom, rankExceptions, forecastFrom, RANK,
 } from "../lib/exceptions.js";
 
 const H = 3_600_000;
@@ -103,56 +103,45 @@ test("forecastFrom reads weather.get_forecasts' answer and keeps only the time a
 // --- Decisions ----------------------------------------------------------------------------
 
 const decisionsNow = new Date("2026-11-27T12:00:00Z");
-const world = (decisions, extra = {}) => ({ fresh: true, decisions, projects: [], lastDoneAt: {}, ...extra });
-const decision = (ageDays) => ({ id: `d${ageDays}`, createdAt: new Date(decisionsNow.getTime() - ageDays * DAY).toISOString() });
-
-test("decisions: any open decision older than seven days", () => {
-  assert.equal(decisionsRule({ world: world([decision(7), decision(1)]), history: [], now: decisionsNow }), null, "exactly seven days");
-  assert.deepEqual(
-    decisionsRule({ world: world([decision(7.01), decision(1)]), history: [], now: decisionsNow }),
-    { id: "decisions", rank: RANK.decisions, text: "1 decision over a week old", why: "Waiting 7 days" },
-  );
-  const old = decisionsRule({ world: world([decision(8), decision(9), decision(10), decision(30)]), history: [], now: decisionsNow });
-  assert.deepEqual([old.text, old.why], ["4 decisions over a week old", "The oldest waiting 30 days"]);
+const world = (decisions, extra = {}) => ({ fresh: true, decisions, projects: [], projectNames: {}, lastDoneAt: {}, ...extra });
+const decision = (ageDays, question = `Question ${ageDays}`, projectId = null) => ({
+  id: `d${ageDays}`, question, projectId, createdAt: new Date(decisionsNow.getTime() - ageDays * DAY).toISOString(),
 });
 
-const samples = (counts, now = decisionsNow) => counts.map((open, i) => ({ t: now.getTime() - (counts.length - i) * H, open }));
-
-test("decisions: more than twice the usual open count", () => {
-  const history = samples(Array(48).fill(3));
-  const open = (n) => world(Array.from({ length: n }, () => decision(1)));
-  assert.equal(decisionsRule({ world: open(6), history, now: decisionsNow }), null, "exactly twice");
-  const many = decisionsRule({ world: open(7), history, now: decisionsNow });
-  assert.deepEqual([many.text, many.why], ["7 decisions waiting", "Usually 3"]);
-  // With a usual count of 0, more than 2 is unusual: a single new decision is not.
-  const quiet = samples(Array(48).fill(0));
-  assert.equal(decisionsRule({ world: open(2), history: quiet, now: decisionsNow }), null);
-  assert.ok(decisionsRule({ world: open(3), history: quiet, now: decisionsNow }));
-  // Under a day of samples says nothing about what is usual.
-  assert.equal(decisionsRule({ world: open(9), history: samples(Array(23).fill(1)), now: decisionsNow }), null);
+test("decisions: a card for each waiting decision, its question, oldest first, two at most", () => {
+  const cards = decisionCards({ world: world([decision(1, "Pick a venue", "p1"), decision(9, "Which plan?", "p2")], { projectNames: { p1: "Garden Shed", p2: "Tax" } }), now: decisionsNow });
+  assert.deepEqual(cards, [
+    { id: "decision-d9", rank: RANK.decisions, text: "Which plan?", why: "Tax" },
+    { id: "decision-d1", rank: RANK.decisions, text: "Pick a venue", why: "Garden Shed" },
+  ]);
+  assert.deepEqual(decisionCards({ world: world([]), now: decisionsNow }), [], "none waiting: no card");
 });
 
-test("usualOpenDecisions is the median of the last 14 days of samples", () => {
-  const recent = samples([1, 2, 3, 4, 100, 2, 2, ...Array(20).fill(2)]);
-  const ancient = [{ t: decisionsNow.getTime() - 15 * DAY, open: 50 }];
-  assert.equal(usualOpenDecisions([...ancient, ...recent], decisionsNow), 2);
-  assert.equal(usualOpenDecisions(samples([1, 2]), decisionsNow), null);
+test("decisions: with more than two, the second card says how many more", () => {
+  const cards = decisionCards({ world: world([decision(1), decision(2), decision(3), decision(4)]), now: decisionsNow });
+  assert.deepEqual(cards.map((c) => c.id), ["decision-d4", "decision-d3"]);
+  assert.equal(cards[1].why, "Waiting 3 days \u00b7 +2 more decisions");
+  const three = decisionCards({ world: world([decision(1), decision(2), decision(3)]), now: decisionsNow });
+  assert.equal(three[1].why, "Waiting 2 days \u00b7 +1 more decision");
 });
 
-test("recordDecisionSample keeps one sample an hour for 14 days", () => {
-  const t0 = decisionsNow.getTime();
-  let h = recordDecisionSample([], t0, 3);
-  assert.deepEqual(h, [{ t: t0, open: 3 }]);
-  assert.equal(recordDecisionSample(h, t0 + 59 * 60_000, 4), h, "within the hour: unchanged");
-  h = recordDecisionSample(h, t0 + H, 4);
-  assert.deepEqual(h, [{ t: t0, open: 3 }, { t: t0 + H, open: 4 }]);
-  h = recordDecisionSample(h, t0 + 14 * DAY + 30 * 60_000, 5);
-  assert.deepEqual(h.map((s) => s.open), [4, 5], "older than 14 days drops off");
+test("decisions: without a known project, the why is how long it has waited", () => {
+  const why = (days) => decisionCards({ world: world([decision(days, "Q", "gone")]), now: decisionsNow })[0].why;
+  assert.equal(why(0.2), "Asked today");
+  assert.equal(why(1.5), "Waiting 1 day");
+  assert.equal(why(12), "Waiting 12 days");
 });
 
-test("decisions: stale or sample data raises nothing", () => {
-  assert.equal(decisionsRule({ world: world([decision(30)], { fresh: false }), history: [], now: decisionsNow }), null);
-  assert.equal(decisionsRule({ world: null, history: [], now: decisionsNow }), null);
+test("decisions: stale or sample data raises nothing, and the cards are not urgent", () => {
+  assert.deepEqual(decisionCards({ world: world([decision(30)], { fresh: false }), now: decisionsNow }), []);
+  assert.deepEqual(decisionCards({ world: null, now: decisionsNow }), []);
+  assert.ok(RANK.decisions > RANK.rain, "below rain: hidden in call mode, dimmed in the evening");
+  assert.ok(RANK.decisions > RANK.agent && RANK.decisions > RANK.meeting && RANK.decisions > RANK.leave);
+});
+
+test("decisions: the cards take their place on the board, below what is more pressing", () => {
+  const board = exceptionsFrom({ now: decisionsNow, world: world([decision(1), decision(2), decision(3)]), factory: factory(0, null, { needs: [{ number: 5, title: "Ask" }] }) });
+  assert.deepEqual(board.map((c) => c.id), ["decision-d3", "decision-d2", "needs-5"]);
 });
 
 // --- Stuck projects -----------------------------------------------------------------------
@@ -239,11 +228,10 @@ test("exceptionsFrom runs every rule and clears a rule when its condition ends",
     home: home({ soc: 10 }),
     forecast: null,
     world: world([decision(8)], { projects: [project("Shed", 5)] }),
-    history: [],
   };
   // At 22:30 the battery window is over; the other three show.
-  assert.deepEqual(exceptionsFrom(base).map((e) => e.id), ["car", "decisions", "stuck"]);
-  assert.deepEqual(exceptionsFrom({ ...base, home: home({ plug: "EV Connected" }) }).map((e) => e.id), ["decisions", "stuck"]);
+  assert.deepEqual(exceptionsFrom(base).map((e) => e.id), ["car", "decision-d8", "stuck"]);
+  assert.deepEqual(exceptionsFrom({ ...base, home: home({ plug: "EV Connected" }) }).map((e) => e.id), ["decision-d8", "stuck"]);
 });
 
 test("stale or sample data everywhere raises nothing", () => {
@@ -253,7 +241,6 @@ test("stale or sample data everywhere raises nothing", () => {
     home: home({ fresh: false, soc: 5 }),
     forecast: { fetchedAt: now.getTime() - 2 * H, hourly: hourly("2026-11-27T22:00:00Z", ["rainy", "rainy"]) },
     world: world([decision(30)], { fresh: false, projects: [project("Shed", 9)] }),
-    history: samples(Array(48).fill(0)),
   });
   assert.deepEqual(list, []);
 });

@@ -1,22 +1,11 @@
-// The page's small decisions with logic in them (web/moments.js): when the decisions queue has
-// just been cleared, what to do when the door video fails during a visit, and how a photo
-// sits in its tile.
+// The page's small decisions with logic in them (web/moments.js): what to do when the door
+// video fails during a visit, and how a photo sits in its tile.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  queueCleared, initialDoorRetry, doorVideoFailed, doorVideoSteady, RECONNECT_TRIES, STEADY_AFTER_MS,
+  initialDoorRetry, doorVideoFailed, doorVideoSteady, RECONNECT_TRIES, STEADY_AFTER_MS,
   isPortrait, photoFit, wantsPartner,
 } from "../../web/moments.js";
-
-test("the queue is cleared when the decisions waiting go from above zero to zero, never on start-up", () => {
-  assert.equal(queueCleared(3, 0), true);
-  assert.equal(queueCleared(1, 0), true);
-  assert.equal(queueCleared(null, 0), false, "start-up: no count before");
-  assert.equal(queueCleared(0, 0), false);
-  assert.equal(queueCleared(3, 2), false);
-  assert.equal(queueCleared(0, 2), false);
-  assert.equal(queueCleared(3, null), false, "no count now");
-});
 
 test("a door video that fails mid-visit reconnects, and falls back to MJPEG only after two failed reconnects", () => {
   assert.equal(RECONNECT_TRIES, 2);

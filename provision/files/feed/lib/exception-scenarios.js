@@ -63,11 +63,6 @@ export const SCENARIOS = {
   // evening and afternoon.
   car: () => ({ now: new Date("2026-01-15T22:30:00Z"), home: home({ plug: "EV Disconnected" }) }),
   battery: () => ({ now: new Date("2026-01-15T16:00:00Z"), home: home({ soc: 12 }) }),
-  decisions: (now) => ({
-    now,
-    world: world({ decisions: [8, 9, 11, 20].map((d, i) => ({ id: `x${i}`, createdAt: new Date(now.getTime() - d * DAY).toISOString() })) }),
-    history: [],
-  }),
   // Two issues labelled stuck in the build factory: the oldest's title, and one more.
   factory: (now) => ({ now, factory: { fresh: true, stuck: 2, stuckReason: "Goals migration fails on the live database" } }),
   stuck: (now) => ({

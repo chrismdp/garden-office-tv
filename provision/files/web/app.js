@@ -1,11 +1,11 @@
-// Wires the feed to the screen: the time, the decisions and the build factory, Chris's goals,
+// Wires the feed to the screen: the time, the build factory, Chris's goals,
 // the factory's flow and the portfolio on the left, his house and photos on the right, the exceptions in their
 // own strip below them, the quiet marks, the end of the day and call mode, and the doorbell takeover.
 import { houseSvg, houseShrink, skySvg, skyColours, SCENE_W, SCENE_H } from "./house.js";
 import { createWeather } from "./weather.js";
 import { createCamera } from "./camera.js";
 import { createAirplay } from "./airplay.js";
-import { queueCleared, isPortrait, photoFit, wantsPartner } from "./moments.js";
+import { isPortrait, photoFit, wantsPartner } from "./moments.js";
 
 const PHOTO_STAY_MS = 150_000; // each photo stays about two and a half minutes
 const MAX_TILES = 3;
@@ -67,10 +67,8 @@ function flushLeft(el, text, label, tabular) {
 }
 function alignFigures() {
   flushLeft($("time"), $("time").textContent, $("date"), false);
-  for (const id of ["decisions", "done"]) {
-    const stat = $(id);
-    flushLeft(stat.querySelector(".num"), stat.querySelector(".v").textContent, stat.querySelector(".label"), true);
-  }
+  const done = $("done");
+  flushLeft(done.querySelector(".num"), done.querySelector(".v").textContent, done.querySelector(".label"), true);
 }
 document.fonts.ready.then(alignFigures);
 
@@ -103,71 +101,10 @@ function signedPct(n) {
   return "0.0%";
 }
 
-// The decisions queue has just been cleared: the green number gives way to a calm grey 0 while
-// a soft light blooms once around it and a tick draws itself beside it (index.html), then
-// everything is removed and the number is still.
-function queueClearedMoment(stat, oldText, oldMargin, oldColour) {
-  const num = stat.querySelector(".num");
-  const v = stat.querySelector(".v");
-  for (const el of num.querySelectorAll(".ghost, .bloom, .tick")) el.remove();
-  const shift = (parseFloat(num.style.marginLeft) || 0) - oldMargin; // the 0 aligns differently
-  const ghost = document.createElement("span");
-  ghost.className = "ghost";
-  ghost.textContent = oldText;
-  ghost.style.color = oldColour;
-  ghost.style.left = `${v.dataset.left - shift}px`;
-  ghost.style.top = `${v.offsetTop}px`;
-  const cx = v.offsetLeft + v.offsetWidth / 2;
-  const cy = v.offsetTop + v.offsetHeight / 2;
-  const bloom = document.createElement("span");
-  bloom.className = "bloom";
-  bloom.style.left = `${cx}px`;
-  bloom.style.top = `${cy}px`;
-  const tick = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  tick.setAttribute("class", "tick");
-  tick.setAttribute("viewBox", "0 0 46 46");
-  tick.innerHTML = '<path pathLength="1" d="M10 24.5 L19.5 33.5 L36.5 13.5"/>';
-  tick.style.left = `${v.offsetLeft + v.offsetWidth + 22}px`;
-  tick.style.top = `${cy}px`;
-  num.prepend(bloom);
-  num.append(ghost, tick);
-  v.classList.remove("changed", "settle");
-  void v.offsetWidth;
-  v.classList.add("settle");
-  // Each piece goes when its own animation ends, leaving the number still.
-  const after = (el, name, done) => el.addEventListener("animationend", (ev) => { if (ev.animationName === name) done(); });
-  after(bloom, "bloom", () => bloom.remove());
-  after(ghost, "ghost", () => ghost.remove());
-  after(tick, "tick-out", () => tick.remove());
-  after(v, "settle", () => v.classList.remove("settle"));
-}
-
 // A number whose own data is stale or made up is dimmed to the quiet grey, never coloured.
-let lastDecisions = null;
 function renderNumbers() {
   const world = state?.world;
-  const decisions = $("decisions");
   const sidDim = world?.source === "sample" || Boolean(world?.stale);
-  if (world?.ready) {
-    const n = world.decisionsWaiting ?? 0;
-    const cleared = !firstNumbers && queueCleared(lastDecisions, n);
-    const v = decisions.querySelector(".v");
-    const oldText = v.textContent;
-    const oldMargin = parseFloat(decisions.querySelector(".num").style.marginLeft) || 0;
-    const oldColour = cleared ? getComputedStyle(decisions.querySelector(".num")).color : null;
-    v.dataset.left = String(v.offsetLeft);
-    setNumber(decisions, String(n));
-    decisions.classList.toggle("waiting", n > 0 && !sidDim);
-    decisions.classList.toggle("dim", sidDim && n > 0);
-    if (cleared) {
-      alignFigures();
-      queueClearedMoment(decisions, oldText, oldMargin, oldColour);
-    }
-    lastDecisions = n;
-  } else {
-    setNumber(decisions, "–", { none: true });
-    decisions.classList.remove("waiting", "dim");
-  }
 
   // The end of the day's count, turned in over the goals while it shows.
   const done = state?.screen?.doneToday;

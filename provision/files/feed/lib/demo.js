@@ -106,7 +106,6 @@ export function demoSnapshot(now, { photos = [], until = null, airplay = { on: f
       projects: world.projects
         .filter((p) => p.id in placed.slots)
         .map((p) => ({ id: p.id, name: p.name, busy: p.busy, slot: placed.slots[p.id] })),
-      decisionsWaiting: world.decisions.length,
       tasksDoneToday: world.tasksDoneToday,
     },
     exceptions: [],

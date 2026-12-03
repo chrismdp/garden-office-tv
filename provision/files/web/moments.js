@@ -1,11 +1,5 @@
 // Small decisions the page makes for itself, kept apart so they can be tested.
 
-// The decisions queue has just been cleared: the count went from above zero to zero. With no
-// count before (start-up) it was not "cleared", so the moment never plays on start-up.
-export function queueCleared(before, now) {
-  return Number.isFinite(before) && before > 0 && now === 0;
-}
-
 // The door video during a visit: when it fails (no picture, an error, or its frames stop),
 // reconnect it (a new offer, so go2rtc starts ffmpeg afresh and waits for the next keyframe)
 // while the MJPEG stream covers. Fall back to MJPEG for the rest of the visit only once two

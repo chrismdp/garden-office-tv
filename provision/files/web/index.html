@@ -39,7 +39,7 @@
   /* The screen is laid out at 1920 x 1080 and scaled to fit. */
   #screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
 
-  /* --- Left column: time, decisions, goals, markets ---------------------------------- */
+  /* --- Left column: time, goals, the factory line, markets --------------------------- */
   #left {
     position: absolute; left: var(--m); top: 58px; bottom: var(--m); width: 584px;
     display: flex; flex-direction: column;
@@ -64,19 +64,13 @@
   #office .q.off .n { color: var(--ink); }
   #office.dim .q .n { color: var(--quiet); }
   #office .q.none .n { color: var(--faint); }
-  /* The goals take whatever height the column has left between the decisions and the
-     portfolio, which keeps its size. */
+  /* The goals take whatever height the column has left between the clock and the factory
+     line, the portfolio keeping its size. */
   .stats { flex: 1; min-height: 0; margin-top: 32px; display: flex; flex-direction: column; gap: 18px; }
   .stat .num { font-size: 104px; font-weight: 300; line-height: 1; letter-spacing: -0.03em; display: flex; align-items: center; }
   .stat .label { font-size: 24px; font-weight: 400; color: var(--quiet); margin-top: 10px; letter-spacing: 0.005em; }
-  #decisions .num { color: var(--faint); }
-  #decisions.waiting .num { color: var(--up); }
-  /* A number whose own data is stale or sample: the quiet grey, never coloured. */
-  #decisions.dim .num { color: var(--quiet); }
   .none .num .v { color: var(--faint); }
 
-  .lead { display: flex; align-items: last baseline; }
-  .lead #decisions { flex: none; white-space: nowrap; }
 
   /* Chris's goals from See It Done: today's a little larger, then the week, the quarter and
      the year, each title one line. app.js fills the height the block has, in that order.
@@ -139,24 +133,6 @@
   .v.changed { animation: changed 1400ms ease-out; }
   @keyframes changed { 0% { opacity: 0.15; } 100% { opacity: 1; } }
 
-  /* The decisions queue cleared: the green number gives way to a calm 0 while a soft light
-     blooms once around it and a tick draws itself beside it; then all is still. */
-  #decisions .num { position: relative; }
-  #decisions .ghost, #decisions .bloom, #decisions .tick { position: absolute; pointer-events: none; }
-  #decisions .ghost { animation: ghost 760ms var(--ease-in-out) both; }
-  @keyframes ghost { from { opacity: 1; } to { opacity: 0; transform: scale(0.97); } }
-  #decisions .v.settle { animation: settle 900ms var(--ease-out) 140ms both; }
-  @keyframes settle { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: none; } }
-  #decisions .bloom {
-    width: 300px; height: 300px; margin: -150px 0 0 -150px; border-radius: 50%;
-    background: radial-gradient(circle, rgba(214, 220, 228, 0.16) 0%, rgba(214, 220, 228, 0.07) 34%, rgba(214, 220, 228, 0) 66%);
-    animation: bloom 1700ms var(--ease-out) both;
-  }
-  @keyframes bloom { 0% { opacity: 0; transform: scale(0.55); } 32% { opacity: 1; } 100% { opacity: 0; transform: scale(1.08); } }
-  #decisions .tick { width: 46px; height: 46px; margin-top: -23px; animation: tick-out 520ms var(--ease-in-out) 1300ms both; }
-  #decisions .tick path { fill: none; stroke: var(--soft); stroke-width: 4.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 560ms var(--ease-out) 260ms both; }
-  @keyframes draw { to { stroke-dashoffset: 0; } }
-  @keyframes tick-out { from { opacity: 1; } to { opacity: 0; transform: translateY(-3px); } }
 
   /* The end of the day: the goals turn away on their left edge like a page, then "done
      today" turns in flat behind them. Back the same way 20 minutes later. */
@@ -294,14 +270,15 @@
 
   /* --- Call mode: calm while a video call is on --------------------------------------
      The photos, the goals (their titles name clients), the portfolio and the house's line
-     fade away; the clock, the decisions number and the cards ranked above rain stay. */
+     fade away; the clock and the cards ranked above rain stay (decision cards name clients, so
+     they rank below rain and go too). */
   .tile, .swap, #markets { transition: opacity 1200ms var(--ease-in-out); }
   body.call .tile, body.call .swap, body.call #markets, body.call #house-line { opacity: 0; }
 
   /* --- Doorbell takeover: fades in fast, out slower ----------------------------------- */
   /* The right-hand side goes black and the camera shows in the middle of where the tiles
      were, at its own 4:3 (1152 x 864, a multiple of 16 each way, as the encoder sends it),
-     with rounded corners. The clock, decisions and goals on the left stay in sight, and
+     with rounded corners. The clock and goals on the left stay in sight, and
      nothing is written over the picture (Chris, 1 December 2026). */
   #takeover {
     position: absolute; left: 680px; right: 0; top: 0; bottom: 0; z-index: 10; background: #000;
@@ -354,9 +331,6 @@
       </div>
     </div>
     <div class="stats">
-      <div class="lead">
-        <div class="stat" id="decisions"><div class="num"><span class="v">–</span></div><div class="label">Decisions waiting</div></div>
-      </div>
       <div class="swap">
         <section id="goals" aria-label="Goals"></section>
         <div class="stat" id="done" aria-hidden="true"><div class="num"><span class="v">–</span></div><div class="label">Done today</div></div>

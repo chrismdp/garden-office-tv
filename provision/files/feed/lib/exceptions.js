@@ -23,10 +23,6 @@ export const RANK = {
 export const aboveRain = (card) => card.rank < RANK.rain;
 
 export const FORECAST_FRESH_MS = 30 * MIN;
-const DECISION_OLD_MS = 7 * DAY;
-const DECISION_WINDOW_MS = 14 * DAY;
-const DECISION_SAMPLE_MS = H;
-const DECISION_MIN_SAMPLES = 24;
 const STUCK_MS = 3 * DAY;
 const MEETING_SOON_MS = 10 * MIN;
 const LEAVE_FROM_MS = 30 * MIN;
@@ -53,11 +49,6 @@ const weekdayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Londo
 // Whole calendar days from now's London day to t's: 0 today, 1 tomorrow, -1 yesterday.
 const daysAway = (t, now) => Math.round((Date.parse(londonDay(new Date(t))) - Date.parse(londonDay(now))) / DAY);
 const minutesOfDay = (date) => { const t = londonTime(date); return t.hour * 60 + t.minute; };
-const median = (xs) => {
-  const s = [...xs].sort((a, b) => a - b);
-  const mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-};
 const ex = (id, text, why = null) => ({ id, rank: RANK[id], text, why });
 
 // --- The house ----------------------------------------------------------------------------
@@ -113,38 +104,26 @@ export function forecastFrom(result, entity, t) {
 }
 
 // --- See It Done --------------------------------------------------------------------------
-// world: {fresh, decisions: [{createdAt}], projects: [{id, name, queued, queuedAt}],
-// lastDoneAt: {projectId: iso}}; fresh only for live, not stale, See It Done data.
+// world: {fresh, decisions: [{id, question, projectId, createdAt}], projectNames: {id: name},
+// projects: [{id, name, queued, queuedAt}], lastDoneAt: {projectId: iso}}; fresh only for live,
+// not stale, See It Done data.
 
-// One sample of the open decision count an hour, kept for 14 days.
-export function recordDecisionSample(history, t, open) {
-  const last = history[history.length - 1];
-  if (last && t - last.t < DECISION_SAMPLE_MS) return history;
-  return [...history.filter((s) => s.t > t - DECISION_WINDOW_MS), { t, open }];
-}
-
-// The usual number of open decisions: the median of the last 14 days' samples, once there
-// is at least a day of them.
-export function usualOpenDecisions(history, now) {
-  const recent = history.filter((s) => s.t > now.getTime() - DECISION_WINDOW_MS).map((s) => s.open);
-  return recent.length < DECISION_MIN_SAMPLES ? null : median(recent);
-}
-
-// Any open decision older than seven days, or more than twice the usual number open (with a
-// usual count of 0, more than 2).
-export function decisionsRule({ world, history, now }) {
-  if (!world?.fresh) return null;
+// The waiting decisions, oldest first, as at most two cards: each its question, and why it is
+// there, its project's name or, with no project known, how long it has waited. The second
+// card's why ends with how many more are waiting.
+const DECISIONS_SHOWN = 2;
+export function decisionCards({ world, now }) {
+  if (!world?.fresh) return [];
   const t = now.getTime();
-  const ages = world.decisions.map((d) => t - Date.parse(d.createdAt)).filter((age) => age > DECISION_OLD_MS);
-  if (ages.length) {
-    const days = Math.floor(Math.max(...ages) / DAY);
-    if (ages.length === 1) return ex("decisions", "1 decision over a week old", `Waiting ${days} days`);
-    return ex("decisions", `${ages.length} decisions over a week old`, `The oldest waiting ${days} days`);
-  }
-  const usual = usualOpenDecisions(history ?? [], now);
-  const open = world.decisions.length;
-  if (usual == null || open <= 2 * Math.max(usual, 1)) return null;
-  return ex("decisions", `${open} decisions waiting`, `Usually ${Math.round(usual)}`);
+  const waiting = [...world.decisions].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const more = waiting.length - DECISIONS_SHOWN;
+  return waiting.slice(0, DECISIONS_SHOWN).map((d, i) => {
+    const days = Math.floor((t - Date.parse(d.createdAt)) / DAY);
+    const waited = !(days >= 1) ? "Asked today" : `Waiting ${days} ${days === 1 ? "day" : "days"}`;
+    const why = world.projectNames?.[d.projectId] || waited;
+    const tail = i === DECISIONS_SHOWN - 1 && more > 0 ? ` \u00b7 +${more} more ${more === 1 ? "decision" : "decisions"}` : "";
+    return { ...ex("decisions", d.question || "A decision", why + tail), id: `decision-${d.id}` };
+  });
 }
 
 // A project queued for work for more than three days with no task done in it since.
@@ -320,7 +299,7 @@ export function parcelRule({ parcel, now }) {
 
 export const RULES = {
   leave: leaveRule, meeting: meetingRule, agent: agentRule, build: buildRule, rain: rainRule, parcel: parcelRule,
-  car: carRule, battery: batteryRule, talk: talkRule, decisions: decisionsRule, factory: factoryRule, stuck: stuckRule, post: postRule,
+  car: carRule, battery: batteryRule, talk: talkRule, factory: factoryRule, stuck: stuckRule, post: postRule,
   news: newsRule,
 };
 
@@ -334,7 +313,7 @@ export function rankExceptions(list) {
 }
 
 // input: {now, home, forecast, world, history, facts, parcel, factory, news}. Each rule gives one
-// card or none; what needs Chris gives a card for each item.
+// card or none; the decisions and what needs Chris give a card for each, the decisions two at most.
 export function exceptionsFrom(input) {
-  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...needsCards(input)]);
+  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...decisionCards(input), ...needsCards(input)]);
 }

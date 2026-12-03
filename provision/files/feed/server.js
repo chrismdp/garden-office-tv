@@ -29,7 +29,7 @@ import { ENTITIES, WATCHED, createDoorEvents } from "./lib/ha-events.js";
 import { createHaClient } from "./lib/ha.js";
 import { HOME, HOME_WATCHED, applyEntities, homeView, homeFacts } from "./lib/home.js";
 import {
-  RULES, exceptionsFrom, rankExceptions, forecastFrom, recordDecisionSample, aboveRain, PARCEL_FOR_MS, trackStory,
+  RULES, exceptionsFrom, rankExceptions, forecastFrom, aboveRain, PARCEL_FOR_MS, trackStory,
 } from "./lib/exceptions.js";
 import { SCENARIOS, PARCEL_SAMPLE_SVG } from "./lib/exception-scenarios.js";
 import { factsFrom } from "./lib/facts.js";
@@ -119,13 +119,6 @@ export async function startFeed({
   if (slotsFile) {
     try { slots = JSON.parse(fs.readFileSync(slotsFile, "utf8")); } catch { slots = {}; }
   }
-  // An hourly sample of the open decision count, for "more than twice the usual".
-  const historyFile = stateDir ? path.join(stateDir, "decisions.json") : null;
-  let decisionHistory = [];
-  if (historyFile) {
-    try { decisionHistory = JSON.parse(fs.readFileSync(historyFile, "utf8")); } catch { decisionHistory = []; }
-    if (!Array.isArray(decisionHistory)) decisionHistory = [];
-  }
   // Chris's goals from See It Done: the last good list stays up, stale after five minutes.
   const goalsSource = createWorldSource({ startedAt: now() });
   // The build factory's queues on GitHub, read every 5 minutes: the last good figures stay up,
@@ -179,8 +172,8 @@ export async function startFeed({
   const lastFrameAt = { still: null, live: null };
   const frameTimers = {};
   const forced = new Map(); // exceptions raised by the test hook: id -> when
-  // The test hook's overrides for the screen's modes and the decisions count (null: real).
-  let screenTest = { call: null, evening: null, decisions: null };
+  // The test hook's overrides for the screen's modes (null: real).
+  let screenTest = { call: null, evening: null };
 
   // The Mac's facts file (calendar, agents waiting, builds, posts), rewritten every 2 minutes.
   const factsFile = env.FACTS_FILE ?? (stateDir ? path.join(stateDir, "facts.json") : null);
@@ -250,7 +243,6 @@ export async function startFeed({
       projects: v.world.projects
         .filter((p) => p.id in placed.slots)
         .map((p) => ({ id: p.id, name: p.name, busy: p.busy, slot: placed.slots[p.id] })),
-      decisionsWaiting: screenTest.decisions ?? v.world.decisions.length,
       tasksDoneToday: v.world.tasksDoneToday,
     };
   }
@@ -337,6 +329,7 @@ export async function startFeed({
     const world = v.world && {
       fresh: sidConfigured && !v.stale,
       decisions: v.world.decisions,
+      projectNames: Object.fromEntries(v.world.projects.map((p) => [p.id, p.name])),
       projects: v.world.queue,
       lastDoneAt: v.world.lastDoneAt,
     };
@@ -345,7 +338,6 @@ export async function startFeed({
       home: homeFacts(haConfigured ? homeStore : {}, haConfigured && ha.connected),
       forecast,
       world,
-      history: decisionHistory,
       facts,
       parcel: parcel && { at: parcel.at, image: parcelStill?.at === parcel.at ? `/parcel?at=${parcel.at}` : null },
       factory: factoryFacts(t.getTime()),
@@ -710,15 +702,6 @@ export async function startFeed({
       worldSource.succeed(world, t);
       if (lastSidError) log("see it done: reachable again");
       lastSidError = null;
-      if (sidConfigured) {
-        const next = recordDecisionSample(decisionHistory, t, world.decisions.length);
-        if (next !== decisionHistory) {
-          decisionHistory = next;
-          if (historyFile) {
-            try { fs.writeFileSync(historyFile, JSON.stringify(decisionHistory)); } catch (err) { log(`feed: cannot save decision samples (${err.code})`); }
-          }
-        }
-      }
     } catch (err) {
       worldSource.fail(err, t);
       if (err.message !== lastSidError) log(`see it done: ${err.message}; keeping the last good data`);
@@ -1033,20 +1016,17 @@ export async function startFeed({
           return json(res, 200, exceptionsView());
         }
         case "POST /test/screen": {
-          // Test hook for Chris: call mode, the end of the day and the decisions count, each
-          // until set back to "auto" or the feed restarts.
+          // Test hook for Chris: call mode and the end of the day, each until set back to
+          // "auto" or the feed restarts.
           const body = await readJson(req);
           const next = { ...screenTest };
           const choices = { call: { on: true, off: false, auto: null }, evening: { done: "done", dim: "dim", off: "off", auto: null } };
+          const unknown = Object.keys(body ?? {}).find((key) => !(key in choices));
+          if (unknown) return json(res, 400, { error: `${unknown} is not a screen setting: call or evening` });
           for (const [key, map] of Object.entries(choices)) {
             if (!(key in body)) continue;
             if (!(body[key] in map)) return json(res, 400, { error: `${key} must be one of ${Object.keys(map).join(", ")}` });
             next[key] = map[body[key]];
-          }
-          if ("decisions" in body) {
-            if (body.decisions === "auto") next.decisions = null;
-            else if (Number.isInteger(body.decisions) && body.decisions >= 0 && body.decisions < 1000) next.decisions = body.decisions;
-            else return json(res, 400, { error: "decisions must be a whole number or auto" });
           }
           screenTest = next;
           log(`test hook: screen ${JSON.stringify(screenTest)}`);

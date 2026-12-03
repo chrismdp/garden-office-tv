@@ -96,7 +96,7 @@ test("no token appears in anything the page can fetch or in the logs", async () 
     assert.ok(sid.seen.every((a) => a === `Bearer ${SID_SECRET}`));
     const state = JSON.parse(responses[2].body);
     assert.equal(state.world.source, "live");
-    assert.equal(state.world.decisionsWaiting, 1);
+    assert.ok(state.exceptions.some((e) => e.id === "decision-d1" && e.text === "Q"), "the decision came through");
     assert.equal(state.ha.connected, false);
     assert.ok(gh.requests.every((r) => r.headers.authorization === `Bearer ${GITHUB_SECRET}`));
     assert.equal(state.factory.source, "live");
@@ -126,7 +126,6 @@ test("with no token files the feed serves sample data and reports home offline",
   try {
     const state = JSON.parse((await get(feed.port, "/api/state")).body);
     assert.equal(state.world.source, "sample");
-    assert.equal(state.world.decisionsWaiting, 3);
     assert.equal(state.world.projects.length, 8);
     assert.deepEqual(state.ha, { connected: false, reason: "no token" });
     const hook = JSON.parse((await get(feed.port, "/test/door", { method: "POST", body: { event: "person-on" } })).body);

@@ -147,6 +147,40 @@ test("with many projects the floor shows those being worked on and the most rece
   }
 });
 
+test("the waiting decisions are cards, oldest first, two at most, named by project, never urgent; no decisions count", async () => {
+  const day = 24 * 60 * 60_000;
+  const t0 = Date.parse("2026-11-30T10:00:00Z");
+  const asked = (days) => new Date(t0 - days * day).toISOString();
+  const decisions = [
+    { id: 1, question: "Pick the colour", projectId: "p1", createdAt: asked(2) },
+    { id: 2, question: "Which supplier?", projectId: null, createdAt: asked(5) },
+    { id: 3, question: "Ship it?", projectId: "p1", createdAt: asked(1) },
+    { id: 4, question: "Later", projectId: null, createdAt: asked(1), snoozedUntil: asked(-1) },
+  ];
+  const sid = http.createServer((req, res) => {
+    const body = {
+      "/api/projects": { projects: [{ id: "p1", name: "Garden Shed", archivedAt: null }] },
+      "/api/decisions": { decisions },
+      "/api/tasks": { tasks: [] },
+    }[req.url.split("?")[0]];
+    res.writeHead(body ? 200 : 404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body ?? {}));
+  });
+  await new Promise((resolve) => sid.listen(0, "127.0.0.1", resolve));
+  const feed = await startFeed({ env: { SID_URL: `http://127.0.0.1:${sid.address().port}`, SID_TOKEN: "t" }, port: 0, webRoot, log: () => {}, now: () => t0 });
+  try {
+    const state = (await call(feed.port, "/api/state")).body;
+    assert.deepEqual(state.exceptions, [
+      { id: "decision-2", rank: 12, text: "Which supplier?", why: "Waiting 5 days", urgent: false },
+      { id: "decision-1", rank: 12, text: "Pick the colour", why: "Garden Shed \u00b7 +1 more decision", urgent: false },
+    ]);
+    assert.equal("decisionsWaiting" in state.world, false, "the screen no longer shows a count");
+  } finally {
+    await feed.close();
+    sid.close();
+  }
+});
+
 test("the feed shows Chris's goals from See It Done, grouped for the page; a failed fetch keeps them, logs once and goes stale", async () => {
   let goalsUp = true;
   const g = (id, title) => ({ id, title, state: "open", dueDate: null, projectName: "P", updatedAt: null });

@@ -124,7 +124,7 @@ test("the end of the day: the done count from 18:00, then the dim", async () => 
   }
 });
 
-test("the test hooks raise each new card, and set call mode, the evening and the decisions count", async () => {
+test("the test hooks raise each new card, and set call mode and the evening", async () => {
   const logs = [];
   const feed = await startFeed({ env: {}, port: 0, webRoot, log: (l) => logs.push(l) });
   try {
@@ -141,18 +141,16 @@ test("the test hooks raise each new card, and set call mode, the evening and the
     assert.equal(still.status, 200, "a sample still without Home Assistant");
     assert.equal(still.type, "image/svg+xml");
 
-    r = await call(feed.port, "/test/screen", { call: "on", evening: "dim", decisions: 0 });
+    r = await call(feed.port, "/test/screen", { call: "on", evening: "dim" });
     assert.equal(r.status, 200);
     let state = (await call(feed.port, "/api/state")).body;
-    assert.deepEqual([state.screen.call, state.screen.evening, state.world.decisionsWaiting], [true, "dim", 0]);
-    await call(feed.port, "/test/screen", { call: "off", evening: "off", decisions: 4 });
+    assert.deepEqual([state.screen.call, state.screen.evening], [true, "dim"]);
+    await call(feed.port, "/test/screen", { call: "off", evening: "off" });
     state = (await call(feed.port, "/api/state")).body;
-    assert.deepEqual([state.screen.call, state.screen.evening, state.world.decisionsWaiting], [false, null, 4]);
-    await call(feed.port, "/test/screen", { call: "auto", evening: "auto", decisions: "auto" });
-    state = (await call(feed.port, "/api/state")).body;
-    assert.equal(state.world.decisionsWaiting, 3, "the sample's own count again");
+    assert.deepEqual([state.screen.call, state.screen.evening], [false, null]);
+    await call(feed.port, "/test/screen", { call: "auto", evening: "auto" });
     assert.equal((await call(feed.port, "/test/screen", { call: "maybe" })).status, 400);
-    assert.equal((await call(feed.port, "/test/screen", { decisions: -1 })).status, 400);
+    assert.equal((await call(feed.port, "/test/screen", { decisions: 4 })).status, 400, "the decisions count is no longer a setting");
   } finally {
     await feed.close();
   }

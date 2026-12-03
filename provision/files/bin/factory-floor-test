@@ -12,12 +12,10 @@
 #   factory-floor-test chris home|away
 #   factory-floor-test reset                                    the sample house as normal
 #   factory-floor-test exception NAME on|off                    raise or take down one card:
-#     leave meeting agent build rain parcel car battery news talk decisions factory stuck post
+#     leave meeting agent build rain parcel car battery news talk factory stuck post
 #   factory-floor-test exception clear                          take every test card down
 #   factory-floor-test call on|off|auto                         call mode (auto: from the calendar)
 #   factory-floor-test evening done|dim|off|auto                the end of the day
-#   factory-floor-test decisions NUMBER|auto                    the decisions count (0 after
-#                                                               a number shows the cleared moment)
 # The house steps only work while Home Assistant has no token (the sample is showing).
 # Test cards and the screen steps work at any time and last until cleared, set back to
 # auto, or the feed restarts.
@@ -73,15 +71,6 @@ case "${1:-}" in
   call | evening)
     word "${2:-}"
     post screen "{\"$1\":\"$2\"}"
-    ;;
-  decisions)
-    case "${2:-}" in
-      auto) post screen '{"decisions":"auto"}' ;;
-      *)
-        [[ "${2:-}" =~ ^[0-9]{1,3}$ ]] || usage
-        post screen "{\"decisions\":$((10#$2))}"
-        ;;
-    esac
     ;;
   *)
     usage
