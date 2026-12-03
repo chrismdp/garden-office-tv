@@ -33,6 +33,7 @@ import {
 } from "./lib/exceptions.js";
 import { SCENARIOS, PARCEL_SAMPLE_SVG } from "./lib/exception-scenarios.js";
 import { factsFrom } from "./lib/facts.js";
+import { usageView } from "./lib/usage.js";
 import { eveningPhase, callInProgress } from "./lib/screen-mode.js";
 import { marketsFrom, marketsView } from "./lib/markets.js";
 import { fetchNews } from "./lib/news.js";
@@ -392,6 +393,7 @@ export async function startFeed({
       markets: marketsView(markets, new Date(now())),
       goals: goalsView(),
       factory: factoryView(),
+      usage: usageView(facts, new Date(now())),
       photos: photos.map((name) => `/photos/${name}`),
     };
   }

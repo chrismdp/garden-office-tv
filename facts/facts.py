@@ -17,6 +17,9 @@ README ("The facts file"). Sources, all read only:
   faster than his other posts on the same platform gained on the same day since posting, from
   Zernio (zernio_read.py runs on the VPS over `ssh vps`: the last 7 days at most every 15 minutes,
   the last 60 every 6 hours; the answers are cached on this Mac). The rule is in posts_hot().
+- usage: how much of Claude's and Codex's 5-hour session and week is used, and when each resets.
+  Claude's from its usage page with the VPS's Claude Code sign-in (vps_read.py); Codex's the newest
+  reading in its own session logs on the VPS or this Mac, as of its last use.
 
 If the calendar cannot be read, nothing is written: the TV then marks the calendar stale. If
 GitHub or Zernio cannot be read, the file is written without builds or posts and the log says so.
@@ -36,7 +39,7 @@ from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from vps_read import read_sessions  # noqa: E402
+from vps_read import read_codex, read_sessions  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
 TARGET = '/var/lib/factory-floor/facts.json'
@@ -352,7 +355,19 @@ def merge_posts(history, recent):
     return {'posts': list(posts.values())}
 
 
-def build_facts(now, events, sessions, runs_by_repo, posts_reading=None):
+def usage(claude, codex_readings):
+    """Claude's and Codex's windows for the facts file; a tool with no reading is left out."""
+    out = {}
+    if claude:
+        out['claude'] = {'session': claude.get('session'), 'week': claude.get('week')}
+    readings = [r for r in codex_readings if r]
+    if readings:
+        newest = max(readings, key=lambda r: r['at'])
+        out['codex'] = {'session': newest.get('session'), 'week': newest.get('week')}
+    return out
+
+
+def build_facts(now, events, sessions, runs_by_repo, posts_reading=None, usage_reading=None):
     return {
         'generated_at': iso(now),
         'meetings': meetings(events, now),
@@ -360,6 +375,7 @@ def build_facts(now, events, sessions, runs_by_repo, posts_reading=None):
         'agents_waiting': agents_waiting(sessions, now),
         'builds_failed': builds_failed(runs_by_repo or {}, now),
         'posts_hot': posts_hot(posts_reading, now),
+        'usage': usage_reading or {},
     }
 
 
@@ -443,7 +459,8 @@ def main():
                             HISTORY_EVERY)
     recent, post_notes = read_posts(now)
     posts = merge_posts(history, recent)
-    facts = build_facts(now, vps['events'], vps['sessions'] + read_sessions(), runs, posts)
+    limits = usage(vps.get('claude_usage'), [vps.get('codex'), read_codex()])
+    facts = build_facts(now, vps['events'], vps['sessions'] + read_sessions(), runs, posts, limits)
     notes += post_notes
     write(facts)
     counts = ', '.join(f'{len(facts[k])} {k}' for k in list(facts)[1:])

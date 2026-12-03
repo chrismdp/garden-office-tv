@@ -14,6 +14,7 @@ import { applyEntities, homeView } from "./home.js";
 import { homeFixture } from "./home-fixture.js";
 import { marketsView } from "./markets.js";
 import { initialTakeover, viewTakeover } from "./takeover.js";
+import { usageView } from "./usage.js";
 
 export const DEMO_MINUTES = 15; // how long demo mode lasts when no time is given
 export const DEMO_MAX_MINUTES = 120;
@@ -86,6 +87,17 @@ function demoFactory() {
   };
 }
 
+// Claude's and Codex's usage line in its colours: Claude's session full until a time an hour and
+// a half away (red) and its week high (amber); Codex with a week only, as its plan has.
+function demoUsage(now) {
+  const at = (ms) => new Date(now.getTime() + ms).toISOString();
+  const usage = {
+    claude: { session: { used_pct: 100, resets_at: at(90 * MIN) }, week: { used_pct: 83, resets_at: at(2 * 24 * H) } },
+    codex: { session: null, week: { used_pct: 38, resets_at: at(4 * 24 * H) } },
+  };
+  return usageView({ fresh: true, usage }, now);
+}
+
 // The cards: a made-up decision and a made-up ask from the build factory, through the real rules.
 function demoExceptions(world, now) {
   const projectNames = Object.fromEntries(world.projects.map((p) => [p.id, p.name]));
@@ -125,6 +137,7 @@ export function demoSnapshot(now, { photos = [], until = null, airplay = { on: f
     markets: marketsView({ source: "live", data: demoMarkets(now) }, now),
     goals: { source: "live", stale: false, ready: true, ...goalsFrom(DEMO_GOALS) },
     factory: demoFactory(),
+    usage: demoUsage(now),
     photos: photos.map((name) => `/demo-photos/${name}`),
   };
 }

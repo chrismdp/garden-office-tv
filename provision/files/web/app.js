@@ -112,6 +112,7 @@ function renderNumbers() {
   $("done").classList.toggle("dim", sidDim);
 
   renderFactory(state?.factory);
+  renderUsage(state?.usage);
   renderGoals(state?.goals);
   renderPortfolio(state?.markets);
   renderOffice(state?.home);
@@ -200,6 +201,40 @@ function fitWarning() {
   line.style.fontSize = `${Math.max(WARNING_MIN_PX, Math.floor((WARNING_PX * line.clientWidth) / v.offsetWidth))}px`;
 }
 document.fonts.ready.then(fitWarning);
+
+// --- Claude's and Codex's usage: one line under the factory line --------------------------
+// "Claude 46% · week 83% • Codex week 38%": each tool's 5-hour session, then its week, a window
+// it does not have left out. A full one reads "till 21:10" (or the day it opens) in red; from 80%
+// a figure is amber (the feed's level, lib/usage.js). No figures, no line. Too wide for the
+// column, it steps down like the factory line: a narrower gap, then a smaller type.
+function renderUsage(u) {
+  const el = $("usage");
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const figure = (w, word) => {
+    const text = w.level === "full" ? (w.until ? `till ${w.until}` : "full") : `${w.pct}%`;
+    return `<span class="${w.level}">${word ? `${word} ` : ""}<span class="v">${esc(text)}</span></span>`;
+  };
+  const html = (u?.tools ?? []).map((t) => {
+    const parts = [];
+    if (t.session) parts.push(figure(t.session, ""));
+    if (t.week) parts.push(figure(t.week, "week"));
+    return `${esc(t.name)} ${parts.join(" · ")}`;
+  }).join('<span class="sep">•</span>');
+  if (el.dataset.html === html) return;
+  el.dataset.html = html;
+  el.innerHTML = html;
+  fitUsage();
+}
+function fitUsage() {
+  const el = $("usage");
+  el.classList.remove("tight");
+  el.style.removeProperty("--fit");
+  const over = () => el.scrollWidth > el.clientWidth;
+  if (!el.clientWidth || !over()) return;
+  el.classList.add("tight");
+  for (let fit = 0.99; over() && fit >= 0.8 - 0.001; fit -= 0.01) el.style.setProperty("--fit", fit.toFixed(2));
+}
+document.fonts.ready.then(fitUsage);
 
 // --- The goals: today, then the week, the month, the quarter and the year ---------------
 // Chris means to hold at most three goals in each period, so each group shows up to three

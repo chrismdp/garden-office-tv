@@ -1,6 +1,6 @@
 // The facts file: what Chris's Mac knows that chris-mini cannot see (his calendar, agents
-// waiting for him, failed builds, posts taking off). A collector on the Mac writes
-// /var/lib/factory-floor/facts.json whole every 2 minutes. The file is fresh for 10 minutes
+// waiting for him, failed builds, posts taking off, Claude's and Codex's usage limits). A
+// collector on the Mac writes /var/lib/factory-floor/facts.json whole every 2 minutes. The file is fresh for 10 minutes
 // after its generated_at; older, or unreadable, it is stale and the rules it feeds raise
 // nothing. No file at all (the collector not installed yet) is simply no facts.
 //
@@ -83,5 +83,7 @@ export function factsFrom(text, now) {
       return title && PLATFORMS.has(p.platform) && words(p.metric) && reach != null && today != null && usual > 0
         ? [{ title, platform: p.platform, metric: p.metric, reach, today, usual }] : [];
     }),
+    // Claude's and Codex's usage limits, read whole by lib/usage.js.
+    usage: raw.usage && typeof raw.usage === "object" && !Array.isArray(raw.usage) ? raw.usage : null,
   };
 }

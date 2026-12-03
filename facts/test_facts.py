@@ -7,9 +7,9 @@ from zoneinfo import ZoneInfo
 
 from facts import (agents_waiting, build_facts, builds_failed, meeting_kind, meetings, merge_posts, posts_hot,
                    read_posts,
-                   talks_away, with_whom)
+                   talks_away, usage, with_whom)
 import facts
-from vps_read import read_sessions, trim_event
+from vps_read import claude_usage_from, read_codex, read_sessions, trim_event
 from zernio_read import read_platforms, title_of
 
 LONDON = ZoneInfo('Europe/London')
@@ -280,6 +280,52 @@ class ReadSessions(unittest.TestCase):
         self.assertEqual(read_sessions('/nonexistent/sessions'), [])
 
 
+def codex_line(at, limits, kind='token_count'):
+    return json.dumps({'timestamp': at, 'type': 'event_msg', 'payload': {'type': kind, 'info': {'total': 9},
+                                                                         'rate_limits': limits}})
+
+
+class Usage(unittest.TestCase):
+    WEEK = {'used_percent': 32.0, 'window_minutes': 10080, 'resets_at': 1796803830}
+
+    def test_claude_usage_page_keeps_the_session_and_the_week_only(self):
+        answer = {'five_hour': {'utilization': 42.0, 'resets_at': '2026-12-03T21:00:00+00:00'},
+                  'seven_day': {'utilization': 61, 'resets_at': '2026-12-06T08:00:00+00:00'},
+                  'seven_day_opus': {'utilization': 3}, 'extra_usage': {'used_credits': 12}}
+        self.assertEqual(claude_usage_from(answer), {
+            'session': {'used_pct': 42.0, 'resets_at': '2026-12-03T21:00:00+00:00'},
+            'week': {'used_pct': 61.0, 'resets_at': '2026-12-06T08:00:00+00:00'}})
+        self.assertIsNone(claude_usage_from({'five_hour': None, 'seven_day': {'utilization': 'x'}}))
+
+    def test_codex_newest_reading_from_its_logs_by_window_length_never_its_credits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            day = os.path.join(folder, '2026', '12', '02')
+            os.makedirs(day)
+            with open(os.path.join(day, 'rollout-a.jsonl'), 'w') as f:
+                f.write(codex_line('2026-12-02T16:00:00.000Z', {'primary': dict(self.WEEK, used_percent=20.0)}) + '\n')
+                f.write(codex_line('2026-12-02T16:18:00.000Z', {
+                    'primary': {'used_percent': 7, 'window_minutes': 300, 'resets_in_seconds': 3600},
+                    'secondary': self.WEEK, 'credits': {'balance': '66048.13'}}) + '\n')
+                f.write(codex_line('2026-12-02T16:19:00.000Z', None) + '\n')
+                f.write(json.dumps({'timestamp': '2026-12-02T16:20:00Z', 'payload': {'type': 'agent_message'}}) + '\n')
+                f.write('{cut off\n')
+            out = read_codex(folder)
+        self.assertEqual(out, {'at': '2026-12-02T16:18:00Z',
+                               'session': {'used_pct': 7.0, 'resets_at': '2026-12-02T17:18:00Z'},
+                               'week': {'used_pct': 32.0, 'resets_at': '2026-12-09T08:10:30Z'}})
+        self.assertNotIn('66048', json.dumps(out))
+
+    def test_codex_with_no_logs_is_none(self):
+        self.assertIsNone(read_codex('/nonexistent/codex'))
+
+    def test_the_newer_codex_reading_wins_and_a_tool_with_none_is_left_out(self):
+        old = {'at': '2026-12-01T09:41:00Z', 'session': None, 'week': {'used_pct': 83.0, 'resets_at': 'x'}}
+        new = {'at': '2026-12-02T16:18:00Z', 'session': None, 'week': {'used_pct': 32.0, 'resets_at': 'y'}}
+        self.assertEqual(usage(None, [new, None, old]), {'codex': {'session': None, 'week': new['week']}})
+        claude = {'session': {'used_pct': 1.0, 'resets_at': 'z'}, 'week': None}
+        self.assertEqual(usage(claude, [None]), {'claude': claude})
+
+
 class TrimEvent(unittest.TestCase):
     class FakeFormatCalendar:
         SELF_EMAILS = {'chris@example.org'}
@@ -318,7 +364,8 @@ class BuildFacts(unittest.TestCase):
     def test_writes_exactly_the_contract_and_nothing_else(self):
         facts = build_facts(NOW, [event(at(30, 10))], [], {'r': [run(1, 'failure', '2026-11-30T08:00:00Z')]})
         self.assertEqual(list(facts), ['generated_at', 'meetings', 'talks_away', 'agents_waiting',
-                                       'builds_failed', 'posts_hot'])
+                                       'builds_failed', 'posts_hot', 'usage'])
+        self.assertEqual(facts['usage'], {})
         self.assertEqual(facts['generated_at'], '2026-11-30T09:00:00+00:00')
         self.assertEqual(facts['posts_hot'], [])
         self.assertEqual(len(facts['meetings']), 1)

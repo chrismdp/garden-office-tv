@@ -8,7 +8,7 @@ A TV on the wall of a garden office that shows the few things worth a glance, an
 
 ## What it shows
 
-- **On the left:** the time and date, the office's temperature and heater, your goals, the build factory's pace, and how the investments are doing today.
+- **On the left:** the time and date, the office's temperature and heater, your goals, the build factory's pace, how much of your Claude and Codex usage limits is used, and how the investments are doing today.
 - **On the right:** a drawing of the house under the real sky (rain, sun, night, the solar panels, the car on its charger), and three of your favourite photos, which change slowly through the day.
 - **Only when something needs you:** a card below the photos, such as "Leave in 15 min" for a meeting, "Rain in 20 min", or "Parcel at the door". Most of the time there are none.
 - **When someone comes to the door:** the front-door camera fills the right-hand side at once, and goes away 30 seconds after they leave.
