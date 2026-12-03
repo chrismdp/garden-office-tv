@@ -9,16 +9,20 @@ const CLOSED = /^is:issue is:closed reason:completed closed:>=(\d{4}-\d{2}-\d{2}
 const CLOSED_RANGE = /^is:issue is:closed reason:completed closed:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/;
 const MOST = 1000; // as GitHub: no page past the first 1000 results
 const MERGED = /^is:pr is:merged merged:>=(\d{4}-\d{2}-\d{2})$/;
+const MERGED_RANGE = /^is:pr is:merged merged:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/;
 
-export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [], found = {} } = {}) {
+export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [], found = {}, files = {}, timelines = {} } = {}) {
   const fake = {
     counts, stuckTitle, pulls,
+    files, // a pull request's changed files' names, by its number; none when not given
+    timelines, // an issue's timeline events, by its number; none when not given
     found, // a count search's items, by query, in place of the one made up from its count
     closed, // issues closed as completed: [{created_at, closed_at}]
     merged, // merged pull requests: [{closed_at, pull_request: {merged_at}}]
     requests: [],
     failWith: null, // an HTTP status to answer every request with, or null
     failListsWith: null, // an HTTP status to answer the closed and merged searches with, or null
+    failLookupsWith: null, // an HTTP status to answer the files and timeline requests with, or null
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://github.test");
@@ -34,7 +38,9 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
       if (!/(^| )is:(issue|pr|pull-request)( |$)/.test(q)) return send(422, { message: "Query must include 'is:issue' or 'is:pull-request'" });
       const bare = q.endsWith(REPO) ? q.slice(0, -REPO.length) : null;
       const range = bare && CLOSED_RANGE.exec(bare);
+      const mergedRange = bare && MERGED_RANGE.exec(bare);
       const listed = bare && (range ? ["closed", range[1], range[2]]
+        : mergedRange ? ["merged", mergedRange[1], mergedRange[2]]
         : CLOSED.exec(bare) ? ["closed", CLOSED.exec(bare)[1], "9999-12-31"]
         : MERGED.exec(bare) ? ["merged", MERGED.exec(bare)[1], "9999-12-31"] : null);
       if (listed) {
@@ -57,6 +63,14 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
       return send(200, { total_count: total, incomplete_results: false, items });
     }
     if (url.pathname === "/repos/chrismdp/seeitdone/pulls") return send(200, fake.pulls);
+    const lookup = /^\/repos\/chrismdp\/seeitdone\/(?:pulls\/(\d+)\/files|issues\/(\d+)\/timeline)$/.exec(url.pathname);
+    if (lookup) {
+      if (fake.failLookupsWith) return send(fake.failLookupsWith, { message: "Server Error" });
+      const all = lookup[1] ? (fake.files[lookup[1]] ?? []).map((filename) => ({ filename })) : fake.timelines[lookup[2]] ?? [];
+      const perPage = Number(url.searchParams.get("per_page") ?? 30);
+      const page = Number(url.searchParams.get("page") ?? 1);
+      return send(200, all.slice((page - 1) * perPage, page * perPage));
+    }
     return send(404, { message: "Not Found" });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -89,7 +103,12 @@ export const pull = (ref) => ({ number: 1, head: { ref } });
 // An issue or pull request found by a search, last updated at `updatedAt`.
 export const found = (number, title, updatedAt) => ({ number, title, updated_at: updatedAt });
 // An issue closed as completed, opened `hours` before it closed.
-export const closedIssue = (closedAt, hours) => ({
-  number: 1, created_at: new Date(Date.parse(closedAt) - Math.round(hours * 3_600_000)).toISOString(), closed_at: closedAt,
+export const closedIssue = (closedAt, hours, number = 1) => ({
+  number, created_at: new Date(Date.parse(closedAt) - Math.round(hours * 3_600_000)).toISOString(), closed_at: closedAt,
 });
-export const mergedPull = (mergedAt) => ({ number: 1, closed_at: mergedAt, pull_request: { merged_at: mergedAt } });
+export const mergedPull = (mergedAt, number = 1) => ({ number, closed_at: mergedAt, pull_request: { merged_at: mergedAt } });
+// A timeline event: a pull request in `repo` that mentions the issue, merged at `mergedAt`.
+export const mentionedBy = (number, mergedAt, repo = "chrismdp/seeitdone") => ({
+  event: "cross-referenced",
+  source: { type: "issue", issue: { number, repository: { full_name: repo }, pull_request: { merged_at: mergedAt } } },
+});

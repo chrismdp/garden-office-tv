@@ -22,7 +22,7 @@ import { summarise, createWorldSource, fetchWorld, fetchGoals, goalsFrom } from 
 import { assignSlots, pickShown } from "./lib/slots.js";
 import { fixture, goalsFixture, factoryFixture, flowFixture, yearFixture } from "./lib/fixture.js";
 import {
-  fetchFactory, fetchFlow, fetchYear, YEAR_PAUSE_MS, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
+  fetchFactory, fetchFlow, fetchYear, workflowLookups, YEAR_PAUSE_MS, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
   factoryLimits, factoryOver, factoryWarning, FIGURES,
 } from "./lib/factory.js";
 import { ENTITIES, WATCHED, createDoorEvents } from "./lib/ha-events.js";
@@ -133,7 +133,13 @@ export async function startFeed({
   let yearAskedAt = null;
   let yearError = null;
   let yearInFlight = Promise.resolve();
+  let flowInFlight = Promise.resolve();
   const yearPauseMs = Number(env.GITHUB_PAUSE_MS ?? YEAR_PAUSE_MS);
+  // Which merged pull requests changed the factory's own workflows, and which closed each issue:
+  // one record the flow and the year share, kept in workflow-prs.json.
+  const lookups = githubConfigured
+    ? workflowLookups({ baseUrl: githubUrl, token: env.GITHUB_TOKEN, file: stateDir ? path.join(stateDir, "workflow-prs.json") : null })
+    : null;
   // BBC News, read every 5 minutes when NEWS_URL is set: the last good read stays up, stale
   // after 15 minutes. news.json keeps which story leads and since when, so a restart does not
   // start a story's three hours again.
@@ -672,15 +678,25 @@ export async function startFeed({
     // The flow every 15 minutes, failures included, so a failing read is not retried every minute.
     const flowDue = flowAskedAt == null || t - flowAskedAt >= FLOW_MS;
     if (flowDue) flowAskedAt = t;
-    const flowAsked = !flowDue ? null : githubConfigured ? fetchFlow(githubUrl, env.GITHUB_TOKEN, new Date(t)) : Promise.resolve(flowFixture());
-    flowAsked?.catch(() => {}); // awaited below
+    const flowAsked = !flowDue ? null : githubConfigured ? fetchFlow(githubUrl, env.GITHUB_TOKEN, new Date(t), fetch, lookups) : Promise.resolve(flowFixture());
+    // Read apart from the poll, as the year is: the first read after a start asks about every
+    // pull request and issue of the week it has not met, which takes a few minutes.
+    if (flowAsked) {
+      flowInFlight = flowAsked.then((flow) => {
+        const failing = flowSource.view(t).error != null;
+        flowSource.succeed(flow, t);
+        if (failing) log("github flow: reachable again");
+      }, (err) => {
+        if (flowSource.fail(err, t)) log(`github flow: ${err.message}; keeping the last flow figures`);
+      }).then(() => broadcast());
+    }
     // The year once a day, an hour after a failure, read apart from the poll: its requests are
     // paced, so it takes a minute or two.
     const yearWait = yearError || yearReadAt == null ? YEAR_RETRY_MS : YEAR_MS;
     const yearDue = yearAskedAt == null || t - yearAskedAt >= yearWait;
     if (yearDue) {
       yearAskedAt = t;
-      const asked = githubConfigured ? fetchYear(githubUrl, env.GITHUB_TOKEN, new Date(t), { pauseMs: yearPauseMs }) : Promise.resolve(yearFixture());
+      const asked = githubConfigured ? fetchYear(githubUrl, env.GITHUB_TOKEN, new Date(t), { pauseMs: yearPauseMs, lookups }) : Promise.resolve(yearFixture());
       yearInFlight = asked.then((read) => {
         if (yearError) log("github year: reachable again");
         year = read;
@@ -711,16 +727,6 @@ export async function startFeed({
       goalsSource.succeed(goalsFrom(sidConfigured ? await fetchGoals(env.SID_URL, env.SID_TOKEN) : goalsFixture()), t);
     } catch (err) {
       if (goalsSource.fail(err, t)) log(`see it done: ${err.message}; keeping the last goals`);
-    }
-    if (flowAsked) {
-      try {
-        const flow = await flowAsked;
-        const failing = flowSource.view(t).error != null;
-        flowSource.succeed(flow, t);
-        if (failing) log("github flow: reachable again");
-      } catch (err) {
-        if (flowSource.fail(err, t)) log(`github flow: ${err.message}; keeping the last flow figures`);
-      }
     }
     if (factoryAsked) try {
       const figures = await factoryAsked;
@@ -1084,6 +1090,7 @@ export async function startFeed({
   return {
     port: boundPort,
     poll, // See It Done, GitHub and the files now, rather than at the next minute
+    flowRead: () => flowInFlight, // the flow read in flight, settled when there is none
     yearRead: () => yearInFlight, // the factory's year read in flight, settled when there is none
     async close() {
       closing = true;
