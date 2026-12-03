@@ -205,30 +205,31 @@ function renderOffice(home) {
   setText(heater.querySelector(".l"), o?.heater?.on === false ? "Heater off" : "Heater");
 }
 
-// --- The build factory: two figures beside the decisions, the flow line and its warning -----
-// Each figure changes with the same brief fade as the big numbers. "Needs me" above 0 is green,
-// like the decisions; "Stuck" above 0, or "Needs me" over its control limit, is red. Stale or
-// sample figures stay grey, as the decisions do.
+// --- The build factory: one line above the portfolio, and the warning under it ------------
 function renderFactory(f) {
-  const box = $("factory");
-  const dim = f?.source === "sample" || Boolean(f?.stale);
-  for (const q of box.querySelectorAll(".q")) {
-    const key = q.dataset.key;
-    const n = f?.ready ? f[key] : null;
-    const known = Number.isFinite(n);
-    setNumber(q, known ? String(n) : "–", { none: !known });
-    const live = known && !dim;
-    q.classList.toggle("go", live && key === "needsMe" && n > 0);
-    q.classList.toggle("alarm", live && (f.over?.[key] === true || (key === "stuck" && n > 0)));
-  }
   renderFlow(f);
+  fitFactoryLines();
 }
 
-// The flow line: today's lead time (the feed's words, "5 h") and merges, each with the last 7
-// days' in brackets, a faint dash when there is none. Today's lead time is green when shorter
-// than the 7 days', red when longer; today's merges are red when fewer than the 7 days' daily
-// average. Under it, the feed's warning line, empty when no stage is
-// piling up.
+// The factory line, too wide for the column, steps down until it fits: first a narrower gap round
+// the dot, then a smaller type, to no less than 88% of its size. A normal line is untouched.
+const FIT_MIN = 0.88;
+function fitFactoryLines() {
+  for (const line of $("flow").querySelectorAll(".line")) {
+    line.classList.remove("tight");
+    line.style.removeProperty("--fit");
+    const over = () => line.scrollWidth > line.clientWidth;
+    if (!over()) continue;
+    line.classList.add("tight");
+    for (let fit = 0.99; over() && fit >= FIT_MIN - 0.001; fit -= 0.01) line.style.setProperty("--fit", fit.toFixed(2));
+  }
+}
+document.fonts.ready.then(fitFactoryLines);
+
+// The line: the changes merged and the lead time (the feed's words, "5 h") over the last
+// 24 hours, 7 days and 365 days, a faint dash when there is none. The 24 hours' lead time is
+// green when shorter than the 7 days', red when longer; its changes are red when fewer than the
+// 7 days' daily average. Under it, the feed's warning line, empty when no stage is piling up.
 function renderFlow(f) {
   const el = $("flow");
   const flow = f?.flow;
@@ -268,8 +269,9 @@ document.fonts.ready.then(fitWarning);
 // titles, one ellipsised line each. A group holding more says so in amber on its heading line
 // ("+18 more"), which costs no height: too many goals is the thing to notice. Groups fill the
 // block's real height in turn; a lower group with no room for even one line is only its count
-// ("17 this quarter", amber when over three), and counts next to each other share one quiet
-// line, so no group is ever dropped; a group with no goals is not drawn. Redrawn only when the
+// ("17 this quarter", amber when over three), the counts sharing the right of the last heading
+// drawn, so no group is ever dropped and the counts cost no height; a group with no goals is
+// not drawn. Redrawn only when the
 // goals or the height change; a line that is new fades in briefly, like a changed number.
 const GOAL_GROUPS = [["week", "This week"], ["month", "This month"], ["quarter", "This quarter"], ["year", "This year"]];
 const GOALS_EACH = 3;
@@ -277,25 +279,27 @@ let goalsKey = "";
 let goalsShown = null; // the lines drawn last time, so only new ones fade in
 function goalsLines(goals, shown) {
   const out = [];
+  const counts = [];
   const group = (key, label, items) => {
     const more = items.length - shown[key];
-    const lines = [{ cls: "head", text: label, more: more > 0 ? `+${more} more` : "" }];
+    const lines = [{ cls: "head", label, text: label, more: more > 0 ? `+${more} more` : "" }];
     for (const it of items.slice(0, shown[key])) lines.push({ cls: it.overdue ? "item overdue" : "item", text: it.title });
     out.push({ cls: key, lines });
   };
   const today = goals.today ?? [];
   if (today.length) group("today", "Today", today);
-  else out.push({ cls: "today", lines: [{ cls: "head", text: "Today", more: "" }, { cls: "empty", text: "Nothing due today" }] });
+  else out.push({ cls: "today", lines: [{ cls: "head", label: "Today", text: "Today", more: "" }, { cls: "empty", text: "Nothing due today" }] });
   for (const [key, label] of GOAL_GROUPS) {
     const list = goals[key] ?? [];
     if (!list.length) continue;
     if (shown[key] > 0) { group(key, label, list.map((title) => ({ title }))); continue; }
-    const count = { text: `${list.length} ${label.toLowerCase()}`, over: list.length > GOALS_EACH };
-    const last = out.at(-1);
-    if (last.cls === "counted") last.lines[0].counts.push(count);
-    else out.push({ cls: "counted", lines: [{ cls: "count", counts: [count] }] });
+    counts.push({ text: `${list.length} ${label.toLowerCase()}`, over: list.length > GOALS_EACH });
   }
-  for (const g of out) for (const l of g.lines) if (l.counts) l.text = l.counts.map((c) => c.text).join(" \u00b7 ");
+  // The later groups' counts sit at the right of the last heading drawn, after its "+N more".
+  const head = out.at(-1).lines[0];
+  head.counts = [...(head.more ? [{ text: head.more, over: true }] : []), ...counts];
+  head.more = "";
+  for (const g of out) for (const l of g.lines) if (l.counts?.length) l.text += ` ${l.counts.map((c) => c.text).join(" \u00b7 ")}`;
   return out;
 }
 function drawGoals(el, groups) {
@@ -305,24 +309,20 @@ function drawGoals(el, groups) {
     for (const line of g.lines) {
       const row = document.createElement("div");
       row.className = line.cls;
-      if (line.counts) {
+      const label = document.createElement("span");
+      label.textContent = line.cls === "head" ? line.label : line.text;
+      row.append(label);
+      if (line.counts?.length) {
+        const right = document.createElement("span");
+        right.className = "counts";
         line.counts.forEach((c, i) => {
-          if (i) row.append(" \u00b7 ");
+          if (i) right.append(" \u00b7 ");
           const span = document.createElement("span");
           if (c.over) span.className = "over";
           span.textContent = c.text;
-          row.append(span);
+          right.append(span);
         });
-      } else {
-        const label = document.createElement("span");
-        label.textContent = line.text;
-        row.append(label);
-        if (line.more) {
-          const more = document.createElement("span");
-          more.className = "over";
-          more.textContent = line.more;
-          row.append(more);
-        }
+        row.append(right);
       }
       div.append(row);
     }

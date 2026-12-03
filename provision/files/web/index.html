@@ -75,20 +75,8 @@
   #decisions.dim .num { color: var(--quiet); }
   .none .num .v { color: var(--faint); }
 
-  /* The build factory beside the decisions: what waits on Chris and what is stuck, two figures
-     right-aligned in the two figure columns of the tables below, their labels on the decisions
-     label's baseline. Quiet grey; "Needs me" above 0 in the decisions' green. Red, the alarm,
-     for "Stuck" above 0 and for "Needs me" over its control limit (app.js sets both only on
-     live figures). */
-  .lead { display: flex; justify-content: space-between; align-items: last baseline; }
+  .lead { display: flex; align-items: last baseline; }
   .lead #decisions { flex: none; white-space: nowrap; }
-  #factory { display: grid; grid-template-columns: repeat(2, 128px); }
-  #factory .q { text-align: right; white-space: nowrap; }
-  #factory .n { font-size: 64px; font-weight: 300; line-height: 1; letter-spacing: -0.025em; color: var(--quiet); }
-  #factory .l { font-size: 24px; color: var(--quiet); margin-top: 10px; letter-spacing: 0.005em; }
-  #factory .q.go .n { color: var(--up); }
-  #factory .q.alarm .n { color: var(--red); }
-  #factory .q.none .n { color: var(--faint); }
 
   /* Chris's goals from See It Done: today's a little larger, then the week, the quarter and
      the year, each title one line. app.js fills the height the block has, in that order.
@@ -97,6 +85,7 @@
   #goals .group + .group { margin-top: 14px; }
   #goals .head { font-size: 22px; line-height: 28px; color: var(--quiet); letter-spacing: 0.005em; margin-bottom: 2px; }
   #goals .head { display: flex; justify-content: space-between; gap: 16px; }
+  #goals .head .counts { flex: none; }
   /* Over three goals in a period: worth noticing, so a soft orange, never the factory's red. */
   #goals .over { color: #e39d62; }
   #goals .item, #goals .more, #goals .count, #goals .empty { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -112,10 +101,14 @@
      Under it, one line in the alarm red when a stage of the factory piles up past its own limit.
      It takes no room when empty: when it comes, the line rises and the goals give it up,
      because an alarm is worth that. */
-  #flow .line { font-size: 24px; line-height: 38px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
-  #flow .line [data-k] .v { font-size: 29px; font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }
+  /* The factory's line: the changes merged and the lead time over 24 hours, 7 days and 365 days.
+     Too wide for the column, it steps down to fit (app.js): first a narrower gap round the dot,
+     then a smaller type, by --fit. */
+  #flow .line { --fit: 1; font-size: calc(24px * var(--fit)); line-height: 38px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
+  #flow .line [data-k] .v { font-size: calc(29px * var(--fit)); font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }
   #flow .line .avg, #flow .line .avg [data-k] .v { color: var(--ink); }
   #flow .line .sep { margin: 0 16px; }
+  #flow .line.tight .sep { margin: 0 10px; }
   #flow .line .none .v { color: var(--faint); }
   #flow .line .faster .v { color: var(--up); }
   #flow .line .slower .v { color: var(--red); }
@@ -363,17 +356,13 @@
     <div class="stats">
       <div class="lead">
         <div class="stat" id="decisions"><div class="num"><span class="v">–</span></div><div class="label">Decisions waiting</div></div>
-        <div id="factory" aria-label="Factory">
-          <div class="q" data-key="needsMe"><div class="n"><span class="v">–</span></div><div class="l">Needs me</div></div>
-          <div class="q" data-key="stuck"><div class="n"><span class="v">–</span></div><div class="l">Stuck</div></div>
-        </div>
       </div>
       <div class="swap">
         <section id="goals" aria-label="Goals"></section>
         <div class="stat" id="done" aria-hidden="true"><div class="num"><span class="v">–</span></div><div class="label">Done today</div></div>
       </div>
       <div class="stat" id="flow">
-        <div class="line"><span class="k">See It Done:</span> <span data-w="today" data-k="merged"><span class="v">–</span></span> <span class="avg">/ <span data-w="week" data-k="mergedPerDay"><span class="v">–</span></span> / <span data-w="year" data-k="mergedPerDay"><span class="v">–</span></span></span><span class="sep">•</span><span data-w="today" data-k="leadTime"><span class="v">–</span></span> <span class="avg">/ <span data-w="week" data-k="leadTime"><span class="v">–</span></span> / <span data-w="year" data-k="leadTime"><span class="v">–</span></span></span></div>
+        <div class="line"><span data-w="today" data-k="merged"><span class="v">–</span></span> <span class="avg">/ <span data-w="week" data-k="mergedPerDay"><span class="v">–</span></span> / <span data-w="year" data-k="mergedPerDay"><span class="v">–</span></span></span> <span class="k">changes</span><span class="sep">•</span><span data-w="today" data-k="leadTime"><span class="v">–</span></span> <span class="avg">/ <span data-w="week" data-k="leadTime"><span class="v">–</span></span> / <span data-w="year" data-k="leadTime"><span class="v">–</span></span></span> <span class="k">lead time</span></div>
         <div class="warning"><span class="v"></span></div>
       </div>
       <div class="stat" id="markets">
