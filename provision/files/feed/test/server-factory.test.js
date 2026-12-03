@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFeed } from "../server.js";
 import { FIGURES } from "../lib/factory.js";
+import { RANK } from "../lib/exceptions.js";
 import { startFakeGithub, LIVE_COUNTS, Q, pull, closedIssue, mergedPull } from "./fake-github.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -69,7 +70,8 @@ test("with a GitHub token the feed shows Needs me, Stuck, the queues and the flo
       },
     });
     assert.deepEqual(s.exceptions, [
-      { id: "factory", rank: 13, text: "Factory stuck · Goals migration fails on the live database", why: "+2 more stuck", urgent: false },
+      { id: "needs-1", rank: RANK.needs, text: "#1 needs you", why: "An issue", urgent: false },
+      { id: "factory", rank: RANK.factory, text: "Factory stuck · Goals migration fails on the live database", why: "+2 more stuck", urgent: false },
     ]);
     assert.ok(logs.some((l) => l.includes("github configured")), "the start says GitHub is configured");
   } finally {
@@ -184,7 +186,7 @@ test("a failed GitHub poll keeps the last figures, is logged once, goes stale af
     await feed.poll();
     let s = await state(feed.port);
     assert.deepEqual(s.factory, good, "the last good figures stay up");
-    assert.equal(s.exceptions.length, 1, "still fresh: the card stays");
+    assert.ok(s.exceptions.some((e) => e.id === "factory"), "still fresh: the stuck card stays");
     const failures = logs.filter((l) => l.startsWith("github:") && l.includes("HTTP 403"));
     assert.equal(failures.length, 1, "the failure is logged once");
     t += 6 * 60_000;

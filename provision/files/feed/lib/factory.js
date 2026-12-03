@@ -16,6 +16,8 @@ const NEEDS_ME = [
   "is:issue is:open assignee:chrismdp",
   "is:pr is:open assignee:chrismdp",
 ];
+// What needs Chris is also listed, the latest updated first, as many as the board has cards.
+const NEEDS_SHOWN = 3;
 // The stages an issue moves through, in order, as the screen names them.
 export const STAGES = ["new", "refining", "ready", "building", "inReview"];
 const STAGE_NAMES = { new: "New", refining: "Refining", ready: "Ready", building: "Building", inReview: "In review" };
@@ -53,9 +55,9 @@ async function getJson(url, what, token, fetchImpl) {
 
 const searchUrl = (base, query, params) => `${base}/search/issues?q=${encodeURIComponent(`${query} repo:${REPO}`)}&${params}`;
 
-async function search(base, token, fetchImpl, query, { oldestFirst = false } = {}) {
-  const order = oldestFirst ? "&sort=created&order=asc" : "";
-  const body = await getJson(searchUrl(base, query, `per_page=1${order}`), "search", token, fetchImpl);
+async function search(base, token, fetchImpl, query, { oldestFirst = false, latest = 0 } = {}) {
+  const order = oldestFirst ? "&sort=created&order=asc" : latest ? "&sort=updated&order=desc" : "";
+  const body = await getJson(searchUrl(base, query, `per_page=${latest || 1}${order}`), "search", token, fetchImpl);
   if (!Number.isInteger(body?.total_count)) throw new Error("GitHub search has no total_count");
   return body;
 }
@@ -70,8 +72,8 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch) {
     if (!Array.isArray(list)) throw new Error("GitHub pull requests has no list");
     return list.filter((p) => String(p?.head?.ref ?? "").startsWith(BUILD_BRANCH)).length;
   };
-  const [needsMe, stuck, fresh, refining, ready, building, inReview] = await Promise.all([
-    Promise.all(NEEDS_ME.map(count)).then((counts) => counts.reduce((a, b) => a + b, 0)),
+  const [assigned, stuck, fresh, refining, ready, building, inReview] = await Promise.all([
+    Promise.all(NEEDS_ME.map((q) => search(base, token, fetchImpl, q, { latest: NEEDS_SHOWN }))),
     search(base, token, fetchImpl, STUCK, { oldestFirst: true }),
     count(STAGE_SEARCH.new),
     count(STAGE_SEARCH.refining),
@@ -80,8 +82,13 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch) {
     pulls(),
   ]);
   const first = stuck.items?.[0]?.title;
+  const needsMeItems = assigned.flatMap((body) => body.items ?? [])
+    .sort((a, b) => String(b?.updated_at ?? "").localeCompare(String(a?.updated_at ?? "")))
+    .slice(0, NEEDS_SHOWN)
+    .map((i) => ({ number: i.number, title: String(i.title ?? "") }));
   return {
-    needsMe,
+    needsMe: assigned.reduce((sum, body) => sum + body.total_count, 0),
+    needsMeItems,
     stuck: stuck.total_count,
     stuckReason: stuck.total_count > 0 && first ? String(first) : null,
     new: fresh, refining, ready, building, inReview,

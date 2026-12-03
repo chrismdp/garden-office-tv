@@ -16,8 +16,8 @@ const meeting = (start, extra = {}) => ({
 
 // --- The ranking --------------------------------------------------------------------------
 
-test("the ranking, highest first: leave by under 10 min, meeting soon, leave by, agent, build, rain, parcel, car, battery, major news, talk, decisions, factory stuck, project stuck, post", () => {
-  const order = ["leaveUrgent", "meeting", "leave", "agent", "build", "rain", "parcel", "car", "battery", "news", "talk", "decisions", "factory", "stuck", "post"];
+test("the ranking, highest first: leave by under 10 min, meeting soon, leave by, agent, build, rain, parcel, car, battery, major news, talk, decisions, needs you, factory stuck, project stuck, post", () => {
+  const order = ["leaveUrgent", "meeting", "leave", "agent", "build", "rain", "parcel", "car", "battery", "news", "talk", "decisions", "needs", "factory", "stuck", "post"];
   assert.deepEqual(order.map((id) => RANK[id]), order.map((_, i) => i + 1));
 });
 

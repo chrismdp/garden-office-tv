@@ -10,9 +10,10 @@ const CLOSED_RANGE = /^is:issue is:closed reason:completed closed:(\d{4}-\d{2}-\
 const MOST = 1000; // as GitHub: no page past the first 1000 results
 const MERGED = /^is:pr is:merged merged:>=(\d{4}-\d{2}-\d{2})$/;
 
-export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [] } = {}) {
+export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [], found = {} } = {}) {
   const fake = {
     counts, stuckTitle, pulls,
+    found, // a count search's items, by query, in place of the one made up from its count
     closed, // issues closed as completed: [{created_at, closed_at}]
     merged, // merged pull requests: [{closed_at, pull_request: {merged_at}}]
     requests: [],
@@ -51,7 +52,8 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
       }
       if (!(q in fake.counts)) return send(422, { message: `unexpected query ${q}` });
       const total = fake.counts[q];
-      const items = total > 0 ? [{ number: 1, title: q.includes("label:stuck") && !q.includes("-label:stuck") ? fake.stuckTitle : "An issue" }] : [];
+      const madeUp = total > 0 ? [{ number: 1, title: q.includes("label:stuck") && !q.includes("-label:stuck") ? fake.stuckTitle : "An issue" }] : [];
+      const items = (fake.found[q] ?? madeUp).slice(0, Number(url.searchParams.get("per_page") ?? 30));
       return send(200, { total_count: total, incomplete_results: false, items });
     }
     if (url.pathname === "/repos/chrismdp/seeitdone/pulls") return send(200, fake.pulls);
@@ -84,6 +86,8 @@ export const LIVE_COUNTS = {
 };
 
 export const pull = (ref) => ({ number: 1, head: { ref } });
+// An issue or pull request found by a search, last updated at `updatedAt`.
+export const found = (number, title, updatedAt) => ({ number, title, updated_at: updatedAt });
 // An issue closed as completed, opened `hours` before it closed.
 export const closedIssue = (closedAt, hours) => ({
   number: 1, created_at: new Date(Date.parse(closedAt) - Math.round(hours * 3_600_000)).toISOString(), closed_at: closedAt,

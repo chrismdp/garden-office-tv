@@ -9,7 +9,7 @@ import {
   factoryLimits, factoryOver, factoryWarning, FIGURES, STAGES,
 } from "../lib/factory.js";
 import { factoryFixture, flowFixture, yearFixture } from "../lib/fixture.js";
-import { startFakeGithub, LIVE_COUNTS, Q, pull, closedIssue, mergedPull } from "./fake-github.js";
+import { startFakeGithub, LIVE_COUNTS, Q, pull, found, closedIssue, mergedPull } from "./fake-github.js";
 
 const TOKEN = "github-test-token";
 const H = 60 * 60_000;
@@ -31,7 +31,9 @@ test("fetchFactory sends the seven searches and the pull request list, with GitH
     assert.ok(!searches.some((r) => r.params.q.includes("review-requested")), "review requests are no longer asked");
     for (const r of searches) {
       const stuck = r.params.q === Q.stuck;
-      assert.deepEqual(r.params, { q: r.params.q, per_page: "1", ...(stuck ? { sort: "created", order: "asc" } : {}) }, r.params.q);
+      const assigned = r.params.q === Q.assignedIssues || r.params.q === Q.assignedPulls;
+      const order = stuck ? { sort: "created", order: "asc" } : assigned ? { sort: "updated", order: "desc" } : {};
+      assert.deepEqual(r.params, { q: r.params.q, per_page: assigned ? "3" : "1", ...order }, r.params.q);
     }
     const lists = gh.requests.filter((r) => r.path === "/repos/chrismdp/seeitdone/pulls");
     assert.equal(lists.length, 1);
@@ -51,7 +53,7 @@ test("fetchFactory reads the five stages, needs me (assigned issues and pull req
   });
   try {
     assert.deepEqual(await fetchFactory(gh.url, TOKEN), {
-      needsMe: 7, stuck: 1, stuckReason: "Deploy keeps failing on the migration",
+      needsMe: 7, needsMeItems: [{ number: 1, title: "An issue" }, { number: 1, title: "An issue" }], stuck: 1, stuckReason: "Deploy keeps failing on the migration",
       new: 4, refining: 5, ready: 8, building: 3, inReview: 2,
     });
   } finally {
@@ -98,6 +100,38 @@ test("the sample factory has every stage, something stuck with a reason, and som
   for (const k of [...STAGES, "needsMe", "stuck"]) assert.ok(Number.isInteger(f[k]), k);
   assert.ok(f.needsMe > 0 && f.stuck > 0);
   assert.equal(typeof f.stuckReason, "string");
+});
+
+test("fetchFactory: what needs Chris, issues and pull requests together, the latest updated first, at most three", async () => {
+  const gh = await startFakeGithub({
+    counts: { ...LIVE_COUNTS, [Q.assignedIssues]: 2, [Q.assignedPulls]: 3 },
+    found: {
+      [Q.assignedIssues]: [found(301, "Pick the goals view", "2026-12-03T09:00:00Z"), found(290, "Old ask", "2026-11-20T09:00:00Z")],
+      [Q.assignedPulls]: [found(328, "The web and iPhone menus now show the same items", "2026-12-03T09:30:00Z"), found(320, "Tidy", "2026-12-01T09:00:00Z"), found(310, "Older", "2026-11-25T09:00:00Z")],
+    },
+  });
+  try {
+    const f = await fetchFactory(gh.url, TOKEN);
+    assert.equal(f.needsMe, 5, "the count is every assigned item");
+    assert.deepEqual(f.needsMeItems, [
+      { number: 328, title: "The web and iPhone menus now show the same items" },
+      { number: 301, title: "Pick the goals view" },
+      { number: 320, title: "Tidy" },
+    ]);
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFactory: nothing assigned, nothing needs Chris", async () => {
+  const gh = await startFakeGithub({ counts: { ...LIVE_COUNTS, [Q.assignedIssues]: 0, [Q.assignedPulls]: 0 } });
+  try {
+    const f = await fetchFactory(gh.url, TOKEN);
+    assert.equal(f.needsMe, 0);
+    assert.deepEqual(f.needsMeItems, []);
+  } finally {
+    await gh.close();
+  }
 });
 
 // --- The flow table: lead time and merges, today (London) and the last 7 days ---------------

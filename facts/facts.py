@@ -11,7 +11,8 @@ README ("The facts file"). Sources, all read only:
   train feed this script can use exists on this Mac or the VPS (see the README).
 - agents_waiting: Claude Code sessions, on the VPS and on this Mac, whose own registry says
   they have been waiting for Chris (a permission prompt or a question) for 20 minutes or more.
-- builds_failed: GitHub Actions on Chris's own repos, through `gh`.
+- builds_failed: GitHub Actions on Chris's own repos, through `gh`, leaving out the See It Done
+  factory's runs on or about its build/ branches, which it mends itself.
 - posts_hot: Chris's posts in their first 7 days three standard deviations above his other posts on
   the same platform on the same day since posting, by reach, from Zernio (zernio_read.py runs on the
   VPS over `ssh vps`: the last 7 days at most every 15 minutes, the last 60 every 6 hours; the
@@ -238,9 +239,14 @@ def agents_waiting(sessions, now):
     return [a for _, a in out]
 
 
+def factory_work(r):
+    """A run on, or about, one of the See It Done factory's build/ branches: the factory mends those."""
+    return (r.get('head_branch') or '').startswith('build/') or 'build/' in (r.get('name') or '')
+
+
 def is_build(r):
     path = r.get('path') or ''
-    return r.get('event') in BUILD_EVENTS and not path.startswith('dynamic/dependabot')
+    return r.get('event') in BUILD_EVENTS and not path.startswith('dynamic/dependabot') and not factory_work(r)
 
 
 def builds_failed(runs_by_repo, now):

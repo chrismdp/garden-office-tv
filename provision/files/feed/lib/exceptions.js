@@ -18,7 +18,7 @@ const DAY = 24 * H;
 // call mode.
 export const RANK = {
   leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8, battery: 9,
-  news: 10, talk: 11, decisions: 12, factory: 13, stuck: 14, post: 15,
+  news: 10, talk: 11, decisions: 12, needs: 13, factory: 14, stuck: 15, post: 16,
 };
 export const aboveRain = (card) => card.rank < RANK.rain;
 
@@ -299,6 +299,14 @@ export function trackStory(tracked, read, t) {
   return tracked?.key === key ? tracked : { key, since: t };
 }
 
+// --- What needs Chris in the build factory -------------------------------------------------
+// factory.needs: [{number, title}], the issues and pull requests assigned to him, the latest
+// updated first. A card for each, "#328 needs you", its title as the why. Live figures only.
+export function needsCards({ factory }) {
+  if (!factory?.fresh || !Array.isArray(factory.needs)) return [];
+  return factory.needs.map((n) => ({ ...ex("needs", `#${n.number} needs you`, n.title || null), id: `needs-${n.number}` }));
+}
+
 // --- The parcel at the door -----------------------------------------------------------------
 // parcel: {at, image} from the package camera's event (Home Assistant), or null. Shown for two
 // hours: Home Assistant does not say when the parcel has been taken in.
@@ -324,7 +332,8 @@ export function rankExceptions(list) {
     .slice(0, MAX_SHOWN);
 }
 
-// input: {now, home, forecast, world, history, facts, parcel, factory, news}.
+// input: {now, home, forecast, world, history, facts, parcel, factory, news}. Each rule gives one
+// card or none; what needs Chris gives a card for each item.
 export function exceptionsFrom(input) {
-  return rankExceptions(Object.values(RULES).map((rule) => rule(input)).filter(Boolean));
+  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...needsCards(input)]);
 }

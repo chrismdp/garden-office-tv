@@ -180,8 +180,9 @@ class TalksAway(unittest.TestCase):
         self.assertEqual(talks_away([event(at(30, 12), summary='Talha / Chris', location='Leeds')], NOW), [])
 
 
-def run(workflow_id, conclusion, created, name='Deploy', event_name='push', status='completed', path=None):
-    return {'workflow_id': workflow_id, 'name': name, 'event': event_name, 'status': status,
+def run(workflow_id, conclusion, created, name='Deploy', event_name='push', status='completed', path=None,
+        head_branch='main'):
+    return {'workflow_id': workflow_id, 'name': name, 'event': event_name, 'status': status, 'head_branch': head_branch,
             'conclusion': conclusion, 'created_at': created, 'updated_at': created,
             'path': path or f'.github/workflows/{name.lower()}.yml',
             'html_url': f'https://github.com/chrismdp/x/actions/runs/{workflow_id}{created}'}
@@ -218,6 +219,16 @@ class BuildsFailed(unittest.TestCase):
             run(7, 'failure', '2026-11-30T08:00:00Z', name='Release', event_name='workflow_dispatch'),
         ]}, NOW)
         self.assertEqual([b['what'] for b in out], ['pages-build-deployment', 'Release'])
+
+    def test_the_factorys_own_runs_on_its_build_branches_never_count(self):
+        # The See It Done factory fixes its own build/ branches: a failure there is its to mend.
+        out = builds_failed({'seeitdone': [
+            run(8, 'failure', '2026-11-30T08:00:00Z', name='Fix of build/issue-312', event_name='workflow_dispatch',
+                path='.github/workflows/fix.yml'),
+            run(9, 'failure', '2026-11-30T08:00:00Z', name='CI', head_branch='build/issue-312'),
+            run(10, 'failure', '2026-11-30T08:00:00Z', name='Deploy'),
+        ]}, NOW)
+        self.assertEqual([b['what'] for b in out], ['Deploy'], "main's deploy still counts")
 
     def test_older_than_48_hours_is_left_out_and_newest_comes_first(self):
         out = builds_failed({

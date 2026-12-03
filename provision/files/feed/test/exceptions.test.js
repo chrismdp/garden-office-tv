@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  MAX_SHOWN, londonTime, carRule, batteryRule, rainRule, decisionsRule, stuckRule, factoryRule,
+  MAX_SHOWN, londonTime, carRule, batteryRule, rainRule, decisionsRule, stuckRule, factoryRule, needsCards,
   exceptionsFrom, rankExceptions, forecastFrom, recordDecisionSample, usualOpenDecisions, RANK,
 } from "../lib/exceptions.js";
 
@@ -186,6 +186,25 @@ test("factory: an issue stuck in the build factory raises a card with its title,
   assert.deepEqual(factoryRule({ factory: factory(1, "Deploy keeps failing"), now }), { id: "factory", rank: RANK.factory, text: "Factory stuck \u00b7 Deploy keeps failing", why: null });
   assert.deepEqual(factoryRule({ factory: factory(3, "Deploy keeps failing"), now }), { id: "factory", rank: RANK.factory, text: "Factory stuck \u00b7 Deploy keeps failing", why: "+2 more stuck" });
   assert.deepEqual(factoryRule({ factory: factory(2, null), now }).text, "Factory stuck", "no title to give");
+});
+
+test("needs you: a card for each item that needs Chris, in the order given, its title as the why", () => {
+  const now = decisionsNow;
+  const needs = [{ number: 328, title: "The web and iPhone menus now show the same items" }, { number: 301, title: "Pick the goals view" }];
+  assert.deepEqual(needsCards({ factory: factory(0, null, { needs }), now }), [
+    { id: "needs-328", rank: RANK.needs, text: "#328 needs you", why: "The web and iPhone menus now show the same items" },
+    { id: "needs-301", rank: RANK.needs, text: "#301 needs you", why: "Pick the goals view" },
+  ]);
+  assert.deepEqual(needsCards({ factory: factory(0, null, { needs: [] }), now }), [], "nothing needs Chris");
+  assert.deepEqual(needsCards({ factory: factory(0, null, { needs, fresh: false }), now }), [], "sample or stale: nothing");
+  assert.deepEqual(needsCards({ factory: null, now }), []);
+  assert.ok(RANK.decisions < RANK.needs && RANK.needs < RANK.factory, "after the decisions, before the stuck factory");
+});
+
+test("needs you: the cards take their place among the others, at most three on the board", () => {
+  const needs = [1, 2, 3, 4].map((n) => ({ number: n, title: `Ask ${n}` }));
+  const board = exceptionsFrom({ now: decisionsNow, factory: factory(0, null, { needs }) });
+  assert.deepEqual(board.map((c) => c.id), ["needs-1", "needs-2", "needs-3"]);
 });
 
 test("factory: sample, stale or missing figures raise nothing, and the card is not urgent", () => {
