@@ -164,6 +164,11 @@ export function leadTimeTrend(todayMs, weekMs) {
   return todayMs < weekMs ? "faster" : "slower";
 }
 
+// The 7 days' merges as a daily average, to a whole number, for the screen's bracket.
+export function mergedPerDay(week) {
+  return Number.isFinite(week) ? Math.round(week / 7) : null;
+}
+
 // Today's merges are behind when fewer than the 7 days' daily average (the week's count over 7).
 export function mergedBehind(today, week) {
   if (!Number.isFinite(today) || !Number.isFinite(week)) return false;

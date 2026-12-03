@@ -60,7 +60,7 @@ test("with a GitHub token the feed shows Needs me, Stuck, the queues and the flo
       flow: {
         stale: false, ready: true,
         today: { leadTime: "5 h", merged: 1 },
-        week: { leadTime: "30 h", merged: 3 },
+        week: { leadTime: "30 h", merged: 3, mergedPerDay: 0 },
         trend: "faster",
         mergedBehind: false,
       },

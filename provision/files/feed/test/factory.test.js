@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  fetchFactory, fetchFlow, flowWindows, leadTimeText, leadTimeTrend, mergedBehind, recordFactorySample, migrateFactoryHistory,
+  fetchFactory, fetchFlow, flowWindows, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, recordFactorySample, migrateFactoryHistory,
   factoryLimits, factoryOver, factoryWarning, FIGURES, STAGES,
 } from "../lib/factory.js";
 import { factoryFixture, flowFixture } from "../lib/fixture.js";
@@ -225,6 +225,14 @@ test("leadTimeTrend: today's lead time against the 7 days', faster or slower, an
   assert.equal(leadTimeTrend(31 * H, 31 * H), null, "the same is neither");
   assert.equal(leadTimeTrend(null, 31 * H), null, "no issue closed today");
   assert.equal(leadTimeTrend(11 * H, null), null);
+});
+
+test("mergedPerDay: the 7 days' merges as a whole-number daily average", () => {
+  assert.equal(mergedPerDay(155), 22);
+  assert.equal(mergedPerDay(0), 0);
+  assert.equal(mergedPerDay(3), 0);
+  assert.equal(mergedPerDay(4), 1, "a half rounds up");
+  assert.equal(mergedPerDay(null), null, "no count, no average");
 });
 
 test("mergedBehind: today's merges below the 7 days' daily average, and not without both", () => {
