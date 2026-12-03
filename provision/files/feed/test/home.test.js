@@ -153,14 +153,14 @@ test("houseStats: the battery's charge, and that it is charging", () => {
   assert.deepEqual(stats({ battery: { soc: null, flow: "charging" } }), [], "no charge: no battery");
 });
 
-test("houseStats: the car on the Zappi, never a percentage", () => {
+test("houseStats: the car on the Zappi, never a percentage, and good (green) while on the charger", () => {
   const car = (state, sessionKwh, full = false) => part({ car: { state, sessionKwh, full } });
   assert.deepEqual(car("away", 15.5), { text: "Car unplugged", short: "Car unplugged" });
-  assert.deepEqual(car("charging", 15.5), { text: "Car charging, +16 kWh", short: "Car charging" });
-  assert.deepEqual(car("charging", 3.8), { text: "Car charging, +3.8 kWh", short: "Car charging" });
-  assert.deepEqual(car("charging", null), { text: "Car charging", short: "Car charging" });
-  assert.deepEqual(car("plugged", 6.4), { text: "Car plugged in", short: "Car plugged in" });
-  assert.deepEqual(car("plugged", 22, true), { text: "Car full", short: "Car full" });
+  assert.deepEqual(car("charging", 15.5), { text: "Car charging, +16 kWh", short: "Car charging", good: true });
+  assert.deepEqual(car("charging", 3.8), { text: "Car charging, +3.8 kWh", short: "Car charging", good: true });
+  assert.deepEqual(car("charging", null), { text: "Car charging", short: "Car charging", good: true });
+  assert.deepEqual(car("plugged", 6.4), { text: "Car plugged in", short: "Car plugged in", good: true });
+  assert.deepEqual(car("plugged", 22, true), { text: "Car full", short: "Car full", good: true });
   assert.deepEqual(stats({ car: { state: null, sessionKwh: 6.4, full: false } }), [], "plug unknown: no car");
   for (const p of [car("away", 15.5), car("charging", 15.5), car("plugged", 6.4), car("plugged", 22, true)]) {
     assert.doesNotMatch(p.text + p.short, /%/, "never a car percentage");
@@ -281,7 +281,7 @@ test("homeView picks the fields the page needs from the store", () => {
     stats: [
       { text: "Solar 1.8 kW", short: "Solar" },
       { text: "Battery 76%, charging", short: "Battery 76%" },
-      { text: "Car charging, +3.8 kWh", short: "Car charging" },
+      { text: "Car charging, +3.8 kWh", short: "Car charging", good: true },
       { text: "Hot water heating", short: "Hot water heating" },
     ],
     office: { temperature: null, humidity: null, heater: null },
@@ -320,11 +320,11 @@ test("the fixture is in Home Assistant's subscribe_entities shape and steps thro
   assert.deepEqual(view({ sky: "night", car: "away" }).stats.map((p) => p.text), ["Battery 47%", "Car unplugged", "Hot water +2.1 kWh today"]);
 });
 
-test("homeFacts gives the exception rules the plug, presence, battery and weather, fresh only when live", () => {
+test("homeFacts gives the exception rules the plug, presence and weather, fresh only when live", () => {
   const store = applyEntities({}, homeFixture(NOW, { car: "away" }));
-  assert.deepEqual(homeFacts(store, true), { fresh: true, plug: "EV Disconnected", chrisHome: true, soc: 68, weather: "partlycloudy" });
+  assert.deepEqual(homeFacts(store, true), { fresh: true, plug: "EV Disconnected", chrisHome: true, weather: "partlycloudy" });
   assert.equal(homeFacts(store, false).fresh, false);
-  assert.deepEqual(homeFacts({}, true), { fresh: true, plug: null, chrisHome: null, soc: null, weather: null });
+  assert.deepEqual(homeFacts({}, true), { fresh: true, plug: null, chrisHome: null, weather: null });
 });
 
 test("applyEntities keeps the heater's setting and its own thermometer, nothing else", () => {

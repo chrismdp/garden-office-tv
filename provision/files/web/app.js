@@ -415,7 +415,8 @@ new ResizeObserver(() => { fitHouse(); renderHouse(); }).observe($("house"));
 // battery, the car and the hot water now, in the feed's words (lib/home.js), changing only
 // when they do. A line too long for the tile steps down in size, to no less than 24px; if it
 // is still too long, its parts lose their detail one at a time from the end (the feed's short
-// forms), and only then does it go down to 20px, cut with an ellipsis as a last resort.
+// forms), and only then does it go down to 20px, cut with an ellipsis as a last resort. The car
+// on the charger is green.
 const HOUSE_LINE_PX = 26;
 const HOUSE_LINE_SMALL_PX = 24;
 const HOUSE_LINE_MIN_PX = 20;
@@ -429,8 +430,15 @@ function renderHouseLine(home) {
   const v = line.querySelector(".v");
   line.classList.toggle("empty", !parts.length);
   const room = line.clientWidth - parseFloat(getComputedStyle(line).paddingLeft) * 2;
+  // One span a part, so a good one (the car on the charger) can be green; the dots between.
+  v.replaceChildren(...parts.flatMap((p, i) => {
+    const span = document.createElement("span");
+    if (p.good) span.className = "good";
+    return i ? [" \u00b7 ", span] : [span];
+  }));
+  const spans = v.querySelectorAll("span");
   const fits = (texts, min) => {
-    setText(v, texts.join(" \u00b7 "));
+    texts.forEach((t, i) => setText(spans[i], t));
     line.style.fontSize = "";
     if (room <= 0 || v.offsetWidth <= room) return true;
     const px = Math.max(min, Math.floor((HOUSE_LINE_PX * room) / v.offsetWidth));

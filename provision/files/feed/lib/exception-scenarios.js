@@ -59,10 +59,8 @@ export const SCENARIOS = {
     home: home(),
     forecast: { fetchedAt: now.getTime(), hourly: [{ datetime: new Date(now.getTime() + 20 * MIN).toISOString(), condition: "rainy" }] },
   }),
-  // The car and battery rules look at the time of day: these scenes are set in a winter
-  // evening and afternoon.
+  // The car rule looks at the time of day: this scene is set on a winter evening.
   car: () => ({ now: new Date("2026-01-15T22:30:00Z"), home: home({ plug: "EV Disconnected" }) }),
-  battery: () => ({ now: new Date("2026-01-15T16:00:00Z"), home: home({ soc: 12 }) }),
   // Two issues labelled stuck in the build factory: the oldest's title, and one more.
   factory: (now) => ({ now, factory: { fresh: true, stuck: 2, stuckReason: "Goals migration fails on the live database" } }),
   stuck: (now) => ({

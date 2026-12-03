@@ -180,9 +180,10 @@ const kwh = (n) => `+${n >= 10 ? Math.round(n) : n.toFixed(1)} kWh`;
 // they generate, the battery, the car and the hot water, each left out when its sensor is
 // unknown. Each part has a short form without its detail, for when the whole line will not
 // fit its tile. Never a car percentage: Home Assistant has no sensor for the car's own charge.
+// The car on the charger is good news, shown green on the TV.
 export function houseStats({ solarW = null, battery, car, water }) {
   const out = [];
-  const add = (text, short = text) => out.push({ text, short });
+  const add = (text, short = text, good = false) => out.push(good ? { text, short, good } : { text, short });
   if (solarW != null && solarW >= GENERATING_W) add(`Solar ${(solarW / 1000).toFixed(1)} kW`, "Solar");
   if (battery?.soc != null) {
     const charge = `Battery ${battery.soc}%`;
@@ -190,8 +191,8 @@ export function houseStats({ solarW = null, battery, car, water }) {
     else add(charge);
   }
   if (car?.state === "away") add("Car unplugged");
-  else if (car?.state === "charging") add(car.sessionKwh == null ? "Car charging" : `Car charging, ${kwh(car.sessionKwh)}`, "Car charging");
-  else if (car?.state === "plugged") add(car.full ? "Car full" : "Car plugged in");
+  else if (car?.state === "charging") add(car.sessionKwh == null ? "Car charging" : `Car charging, ${kwh(car.sessionKwh)}`, "Car charging", true);
+  else if (car?.state === "plugged") add(car.full ? "Car full" : "Car plugged in", undefined, true);
   if (water?.state === "heating") add("Hot water heating");
   else if (water?.state === "hot") add("Hot water ready");
   else if (water?.state === "idle" && water.todayKwh != null) {
@@ -251,17 +252,15 @@ export function homeView(store, { now, source, useHaSun }) {
   };
 }
 
-// What the exception rules read (lib/exceptions.js): the car's plug, whether Chris is home,
-// the battery's charge and the weather now. fresh: Home Assistant is connected with a token.
+// What the exception rules read (lib/exceptions.js): the car's plug, whether Chris is home
+// and the weather now. fresh: Home Assistant is connected with a token.
 export function homeFacts(store, fresh) {
   const plug = store[HOME.plug]?.s;
   const weather = store[HOME.weather]?.s;
-  const soc = num(store[HOME.soc]?.s);
   return {
     fresh: Boolean(fresh),
     plug: known(plug) ? plug : null,
     chrisHome: presenceFrom(store[HOME.person]?.s),
-    soc: soc == null ? null : Math.round(soc),
     weather: known(weather) ? weather : null,
   };
 }

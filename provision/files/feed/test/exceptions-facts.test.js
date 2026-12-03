@@ -16,9 +16,11 @@ const meeting = (start, extra = {}) => ({
 
 // --- The ranking --------------------------------------------------------------------------
 
-test("the ranking, highest first: leave by under 10 min, meeting soon, leave by, agent, build, rain, parcel, car, battery, major news, talk, decisions, needs you, factory stuck, project stuck, post", () => {
-  const order = ["leaveUrgent", "meeting", "leave", "agent", "build", "rain", "parcel", "car", "battery", "news", "talk", "decisions", "needs", "factory", "stuck", "post"];
-  assert.deepEqual(order.map((id) => RANK[id]), order.map((_, i) => i + 1));
+test("the ranking, highest first: leave by under 10 min, meeting soon, leave by, agent, build, rain, parcel, car, major news, talk, decisions, needs you, factory stuck, project stuck, post", () => {
+  const order = ["leaveUrgent", "meeting", "leave", "agent", "build", "rain", "parcel", "car", "news", "talk", "decisions", "needs", "factory", "stuck", "post"];
+  const ranks = order.map((id) => RANK[id]);
+  assert.deepEqual(Object.keys(RANK).sort(), [...order].sort(), "every rule ranked");
+  assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), "highest first");
 });
 
 // --- Meeting soon -------------------------------------------------------------------------

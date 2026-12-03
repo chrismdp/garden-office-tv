@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  MAX_SHOWN, londonTime, carRule, batteryRule, rainRule, decisionCards, stuckRule, factoryRule, needsCards,
+  MAX_SHOWN, londonTime, carRule, rainRule, decisionCards, stuckRule, factoryRule, needsCards,
   exceptionsFrom, rankExceptions, forecastFrom, RANK,
 } from "../lib/exceptions.js";
 
@@ -43,21 +43,6 @@ test("car: plugged in, Chris away, or no fresh data raises nothing", () => {
   assert.equal(carRule({ home: home({ chrisHome: false }), now: late }), null);
   assert.equal(carRule({ home: home({ fresh: false }), now: late }), null);
   assert.equal(carRule({ home: home({ plug: null }), now: late }), null);
-});
-
-// --- The battery --------------------------------------------------------------------------
-
-test("battery: below 20% between 15:00 and 19:00 London", () => {
-  const at = (iso, soc) => batteryRule({ home: home({ soc }), now: new Date(iso) });
-  assert.equal(at("2026-11-27T15:00:00Z", 20), null, "20% is not below 20%");
-  assert.deepEqual(at("2026-11-27T15:00:00Z", 19), { id: "battery", rank: RANK.battery, text: "Battery at 19%", why: "Before the evening peak" });
-  assert.equal(at("2026-11-27T14:59:00Z", 12), null);
-  assert.ok(at("2026-11-27T18:59:00Z", 12));
-  assert.equal(at("2026-11-27T19:00:00Z", 12), null);
-  assert.ok(at("2026-07-15T14:00:00Z", 12), "15:00 BST");
-  assert.equal(at("2026-07-15T18:00:00Z", 12), null, "19:00 BST");
-  assert.equal(batteryRule({ home: home({ soc: 5, fresh: false }), now: new Date("2026-11-27T16:00:00Z") }), null);
-  assert.equal(batteryRule({ home: home({ soc: null }), now: new Date("2026-11-27T16:00:00Z") }), null);
 });
 
 // --- Rain ---------------------------------------------------------------------------------
@@ -213,12 +198,12 @@ test("rankExceptions ranks, keeps one per rule and shows at most three", () => {
     { id: "stuck", rank: RANK.stuck, text: "s" },
     { id: "decisions", rank: RANK.decisions, text: "d" },
     { id: "rain", rank: RANK.rain, text: "r" },
-    { id: "battery", rank: RANK.battery, text: "b" },
+    { id: "parcel", rank: RANK.parcel, text: "p" },
     { id: "rain", rank: RANK.rain, text: "r again" },
     { id: "car", rank: RANK.car, text: "c" },
   ]);
   assert.equal(MAX_SHOWN, 3);
-  assert.deepEqual(list.map((e) => e.id), ["rain", "car", "battery"]);
+  assert.deepEqual(list.map((e) => e.id), ["rain", "parcel", "car"]);
 });
 
 test("exceptionsFrom runs every rule and clears a rule when its condition ends", () => {
@@ -229,7 +214,7 @@ test("exceptionsFrom runs every rule and clears a rule when its condition ends",
     forecast: null,
     world: world([decision(8)], { projects: [project("Shed", 5)] }),
   };
-  // At 22:30 the battery window is over; the other three show.
+  // A nearly empty battery raises nothing: it runs low after a saving session, which is fine.
   assert.deepEqual(exceptionsFrom(base).map((e) => e.id), ["car", "decision-d8", "stuck"]);
   assert.deepEqual(exceptionsFrom({ ...base, home: home({ plug: "EV Connected" }) }).map((e) => e.id), ["decision-d8", "stuck"]);
 });

@@ -17,7 +17,7 @@ const DAY = 24 * H;
 // leave before that. Cards ranked above rain stay bright through the evening dim and show in
 // call mode.
 export const RANK = {
-  leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8, battery: 9,
+  leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8,
   news: 10, talk: 11, decisions: 12, needs: 13, factory: 14, stuck: 15, post: 16,
 };
 export const aboveRain = (card) => card.rank < RANK.rain;
@@ -52,7 +52,7 @@ const minutesOfDay = (date) => { const t = londonTime(date); return t.hour * 60 
 const ex = (id, text, why = null) => ({ id, rank: RANK[id], text, why });
 
 // --- The house ----------------------------------------------------------------------------
-// home: {fresh, plug, chrisHome, soc, weather}; fresh only while Home Assistant is
+// home: {fresh, plug, chrisHome, weather}; fresh only while Home Assistant is
 // connected with a token (never the sample house).
 
 // The car is not on the charger from 22:00 until 06:00 London while Chris is home.
@@ -61,14 +61,6 @@ export function carRule({ home, now }) {
   const m = minutesOfDay(now);
   if (m < 22 * 60 && m >= 6 * 60) return null;
   return ex("car", "Car not plugged in", "Nothing on the charger overnight");
-}
-
-// The home battery is below 20% between 15:00 and 19:00 London, before the evening peak.
-export function batteryRule({ home, now }) {
-  if (!home?.fresh || home.soc == null || !(home.soc < 20)) return null;
-  const m = minutesOfDay(now);
-  if (m < 15 * 60 || m >= 19 * 60) return null;
-  return ex("battery", `Battery at ${Math.round(home.soc)}%`, "Before the evening peak");
 }
 
 const RAINING = new Set(["rainy", "pouring", "lightning-rainy", "snowy-rainy", "hail"]);
@@ -299,7 +291,7 @@ export function parcelRule({ parcel, now }) {
 
 export const RULES = {
   leave: leaveRule, meeting: meetingRule, agent: agentRule, build: buildRule, rain: rainRule, parcel: parcelRule,
-  car: carRule, battery: batteryRule, talk: talkRule, factory: factoryRule, stuck: stuckRule, post: postRule,
+  car: carRule, talk: talkRule, factory: factoryRule, stuck: stuckRule, post: postRule,
   news: newsRule,
 };
 

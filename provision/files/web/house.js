@@ -65,6 +65,9 @@ const BASE = {
   car: "#3e6eae",
   carShade: "#30598f",
   carGlass: "#273444",
+  carTrim: "#1d2229",
+  carLamp: "#e4ebf2",
+  carTail: "#c8453c",
   tyre: "#212428",
   hub: "#b7bcc4",
   box: "#2e3136",
@@ -281,48 +284,57 @@ function extension(c, glow) {
   return out.join("");
 }
 
-// The blue car, side on, beside the house on the charger.
+// The little blue car, side on, beside the house on the charger: a small crossover facing
+// left, sitting high on big wheels, with dark arches and sills, roof rails, and the cable
+// running to the flap on its rear wing. Drawn only while it is on the charger.
 function car(c) {
-  const x = X0 - 186;
+  const x = X0 - 190;
   const y = G + 30; // the bottom of the tyres
   const body = [
-    `M${x + 6},${y - 22}`,
-    `L${x + 4},${y - 44}`,
-    `Q${x + 6},${y - 56} ${x + 22},${y - 58}`,
-    `L${x + 44},${y - 60}`,
-    `L${x + 72},${y - 84}`,
-    `Q${x + 78},${y - 88} ${x + 88},${y - 88}`,
-    `L${x + 128},${y - 88}`,
-    `Q${x + 138},${y - 88} ${x + 146},${y - 80}`,
-    `L${x + 168},${y - 60}`,
-    `Q${x + 176},${y - 56} ${x + 176},${y - 46}`,
-    `L${x + 176},${y - 22}`,
+    `M${x + 4},${y - 26}`,
+    `L${x + 2},${y - 48}`,
+    `Q${x + 3},${y - 58} ${x + 16},${y - 61}`,
+    `L${x + 46},${y - 67}`,
+    `L${x + 80},${y - 93}`,
+    `Q${x + 85},${y - 96} ${x + 94},${y - 96}`,
+    `L${x + 136},${y - 94}`,
+    `Q${x + 146},${y - 93} ${x + 154},${y - 86}`,
+    `L${x + 174},${y - 66}`,
+    `Q${x + 178},${y - 61} ${x + 178},${y - 52}`,
+    `L${x + 178},${y - 26}`,
     "Z",
   ].join(" ");
   const glass = [
-    `M${x + 54},${y - 60}`,
-    `L${x + 76},${y - 80}`,
-    `L${x + 106},${y - 80}`,
-    `L${x + 106},${y - 60}`,
+    `M${x + 58},${y - 68}`,
+    `L${x + 82},${y - 88}`,
+    `L${x + 110},${y - 88}`,
+    `L${x + 110},${y - 68}`,
     "Z",
-    `M${x + 112},${y - 60}`,
-    `L${x + 112},${y - 80}`,
-    `L${x + 128},${y - 80}`,
-    `Q${x + 134},${y - 80} ${x + 140},${y - 74}`,
-    `L${x + 154},${y - 60}`,
+    `M${x + 115},${y - 68}`,
+    `L${x + 115},${y - 88}`,
+    `L${x + 138},${y - 88}`,
+    `Q${x + 144},${y - 87} ${x + 149},${y - 82}`,
+    `L${x + 162},${y - 68}`,
     "Z",
   ].join(" ");
-  const wheel = (cx) => `<circle cx="${cx}" cy="${y - 17}" r="17" fill="${c.tyre}"/><circle cx="${cx}" cy="${y - 17}" r="8" fill="${c.hub}"/>`;
+  const arch = (cx) => `<circle cx="${cx}" cy="${y - 18}" r="22" fill="${c.carTrim}"/>`;
+  const wheel = (cx) => `<circle cx="${cx}" cy="${y - 18}" r="18" fill="${c.tyre}"/><circle cx="${cx}" cy="${y - 18}" r="9" fill="${c.hub}"/>`;
   const [bx, by] = p(0, 60, 46);
   return [
-    `<ellipse cx="${x + 92}" cy="${y + 1}" rx="96" ry="6" fill="#000" opacity="0.18"/>`,
-    // The cable from the charger to the car's flap.
-    `<path d="M${bx.toFixed(1)},${by.toFixed(1)} C${bx + 6},${y - 10} ${x + 182},${y - 8} ${x + 168},${y - 50}" fill="none" stroke="${c.box}" stroke-width="3" stroke-linecap="round"/>`,
+    `<ellipse cx="${x + 92}" cy="${y + 1}" rx="98" ry="6" fill="#000" opacity="0.18"/>`,
+    // The cable from the charger to the flap on the rear wing.
+    `<path d="M${bx.toFixed(1)},${by.toFixed(1)} C${bx + 6},${y - 10} ${x + 186},${y - 8} ${x + 166},${y - 60}" fill="none" stroke="${c.box}" stroke-width="3" stroke-linecap="round"/>`,
+    `<path d="M${x + 94},${y - 99} L${x + 140},${y - 97}" stroke="${c.carTrim}" stroke-width="3" stroke-linecap="round"/>`,
     `<path d="${body}" fill="${c.car}"/>`,
-    `<path d="M${x + 6},${y - 22} L${x + 176},${y - 22} L${x + 176},${y - 34} L${x + 5},${y - 34} Z" fill="${c.carShade}"/>`,
+    `<path d="M${x + 4},${y - 32} L${x + 178},${y - 32} L${x + 178},${y - 42} L${x + 3},${y - 42} Z" fill="${c.carShade}"/>`,
+    `<path d="M${x + 4},${y - 26} L${x + 178},${y - 26} L${x + 178},${y - 32} L${x + 4},${y - 32} Z" fill="${c.carTrim}"/>`,
+    arch(x + 38),
+    arch(x + 144),
     `<path d="${glass}" fill="${c.carGlass}"/>`,
-    wheel(x + 40),
-    wheel(x + 142),
+    `<path d="M${x + 3},${y - 53} L${x + 18},${y - 57}" stroke="${c.carLamp}" stroke-width="3" stroke-linecap="round"/>`,
+    `<path d="M${x + 172},${y - 68} L${x + 177},${y - 56}" stroke="${c.carTail}" stroke-width="3" stroke-linecap="round"/>`,
+    wheel(x + 38),
+    wheel(x + 144),
   ].join("");
 }
 

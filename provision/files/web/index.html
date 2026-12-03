@@ -180,7 +180,7 @@
   /* The house now: the solar panels while they generate, the battery, the car and the hot
      water, one quiet line along the foot of the house in the movers' voice, over a soft shade
      that keeps it readable on the lawn by day and by night. A long line steps down a little in
-     size to fit the tile (app.js). */
+     size to fit the tile (app.js). The car on the charger is the muted green. */
   #house-line {
     position: absolute; left: 0; right: 0; bottom: 0; padding: 44px 26px 15px;
     background: linear-gradient(to top, rgba(14, 15, 18, 0.82), rgba(14, 15, 18, 0.62) 45%, rgba(14, 15, 18, 0));
@@ -189,6 +189,7 @@
     transition: opacity 1200ms var(--ease-in-out);
   }
   #house-line.empty { opacity: 0; }
+  #house-line .good { color: var(--up); }
 
   /* The photo tiles are the grid's own items. */
   #photos { display: contents; }

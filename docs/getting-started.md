@@ -99,7 +99,7 @@ And it raises or clears any exception card, with made-up data that the real rule
 
 ```
 ssh chris-mini factory-floor-test exception leave on       # leave meeting agent build rain parcel car
-ssh chris-mini factory-floor-test exception car off        #   battery talk factory stuck post
+ssh chris-mini factory-floor-test exception car off        #   talk factory stuck post
 ssh chris-mini factory-floor-test exception clear          # take every test card down
 ```
 
