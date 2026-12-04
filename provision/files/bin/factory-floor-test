@@ -12,7 +12,7 @@
 #   factory-floor-test chris home|away
 #   factory-floor-test reset                                    the sample house as normal
 #   factory-floor-test exception NAME on|off                    raise or take down one card:
-#     leave meeting agent build rain parcel car news talk factory stuck post
+#     leave meeting agent build rain parcel car load news talk factory stuck post
 #   factory-floor-test exception clear                          take every test card down
 #   factory-floor-test call on|off|auto                         call mode (auto: from the calendar)
 #   factory-floor-test evening done|dim|off|auto                the end of the day

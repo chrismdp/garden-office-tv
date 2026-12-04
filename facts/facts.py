@@ -20,6 +20,8 @@ README ("The facts file"). Sources, all read only:
 - usage: how much of Claude's and Codex's 5-hour session and week is used, and when each resets.
   Claude's from its usage page with the VPS's Claude Code sign-in (vps_read.py); Codex's the newest
   reading in its own session logs on the VPS or this Mac, as of its last use.
+- load: the VPS's and this Mac's load averages over 1, 5 and 15 minutes, and each one's core
+  count, for the TV's card when one is busy (read_load() in vps_read.py, run on each).
 
 If the calendar cannot be read, nothing is written: the TV then marks the calendar stale. If
 GitHub or Zernio cannot be read, the file is written without builds or posts and the log says so.
@@ -39,7 +41,7 @@ from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from vps_read import read_codex, read_sessions  # noqa: E402
+from vps_read import read_codex, read_load, read_sessions  # noqa: E402
 
 LONDON = ZoneInfo('Europe/London')
 TARGET = '/var/lib/factory-floor/facts.json'
@@ -367,7 +369,12 @@ def usage(claude, codex_readings):
     return out
 
 
-def build_facts(now, events, sessions, runs_by_repo, posts_reading=None, usage_reading=None):
+def machine_load(vps, mac):
+    """Each machine's load reading for the facts file; a machine with none is left out."""
+    return {name: reading for name, reading in (('vps', vps), ('mac', mac)) if reading}
+
+
+def build_facts(now, events, sessions, runs_by_repo, posts_reading=None, usage_reading=None, load_reading=None):
     return {
         'generated_at': iso(now),
         'meetings': meetings(events, now),
@@ -376,6 +383,7 @@ def build_facts(now, events, sessions, runs_by_repo, posts_reading=None, usage_r
         'builds_failed': builds_failed(runs_by_repo or {}, now),
         'posts_hot': posts_hot(posts_reading, now),
         'usage': usage_reading or {},
+        'load': load_reading or {},
     }
 
 
@@ -460,7 +468,8 @@ def main():
     recent, post_notes = read_posts(now)
     posts = merge_posts(history, recent)
     limits = usage(vps.get('claude_usage'), [vps.get('codex'), read_codex()])
-    facts = build_facts(now, vps['events'], vps['sessions'] + read_sessions(), runs, posts, limits)
+    load = machine_load(vps.get('load'), read_load())
+    facts = build_facts(now, vps['events'], vps['sessions'] + read_sessions(), runs, posts, limits, load)
     notes += post_notes
     write(facts)
     counts = ', '.join(f'{len(facts[k])} {k}' for k in list(facts)[1:])

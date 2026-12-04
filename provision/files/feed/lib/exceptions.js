@@ -17,7 +17,7 @@ const DAY = 24 * H;
 // leave before that. Cards ranked above rain stay bright through the evening dim and show in
 // call mode.
 export const RANK = {
-  leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8,
+  leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8, load: 9,
   news: 10, talk: 11, decisions: 12, needs: 13, factory: 14, stuck: 15, post: 16,
 };
 export const aboveRain = (card) => card.rank < RANK.rain;
@@ -248,6 +248,22 @@ export function postRule({ facts }) {
     `${gained} \u00b7 ${times >= 10 ? Math.round(times) : times.toFixed(1)}\u00d7 usual`);
 }
 
+// --- The machines' load ----------------------------------------------------------------------
+// facts.load: [{name, one, five, fifteen, cores}], the VPS's and the Mac's load averages.
+
+// A machine is busy while its 5-minute load average is at or above its core count: more work
+// waiting than cores to run it, for minutes rather than a blip. One card, the busiest for its
+// size; the other named in the why if it is busy too.
+export function loadRule({ facts }) {
+  if (!facts?.fresh || !facts.load?.length) return null;
+  const busy = facts.load.filter((m) => m.five >= m.cores).sort((a, b) => b.five / b.cores - a.five / a.cores);
+  if (!busy.length) return null;
+  const [top, other] = busy;
+  const one = (v) => v.toFixed(1);
+  return ex("load", `${top.name} busy \u00b7 load ${one(top.five)} on ${top.cores} cores`,
+    `1 min ${one(top.one)} \u00b7 15 min ${one(top.fifteen)}${other ? ` \u00b7 ${other.name} busy too` : ""}`);
+}
+
 // --- A major story on BBC News ------------------------------------------------------------
 // news: {fresh, story: {headline, url, live} or null, since} from lib/news.js; fresh only for
 // a read of the BBC News homepage that is not stale. since: when the feed first saw this story
@@ -291,7 +307,7 @@ export function parcelRule({ parcel, now }) {
 
 export const RULES = {
   leave: leaveRule, meeting: meetingRule, agent: agentRule, build: buildRule, rain: rainRule, parcel: parcelRule,
-  car: carRule, talk: talkRule, factory: factoryRule, stuck: stuckRule, post: postRule,
+  car: carRule, load: loadRule, talk: talkRule, factory: factoryRule, stuck: stuckRule, post: postRule,
   news: newsRule,
 };
 

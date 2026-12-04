@@ -3,7 +3,8 @@
 
 facts.py sends this file to the VPS over `ssh vps python3 -` and reads one JSON object back:
 
-    {"events": [...], "sessions": [...], "claude_usage": {...} or null, "codex": {...} or null}
+    {"events": [...], "sessions": [...], "claude_usage": {...} or null, "codex": {...} or null,
+     "load": {"avg": [1 min, 5 min, 15 min], "cores": n} or null}
 
 Events come from `gog calendar events --all --max=1000 --json`, read only, and each is judged
 by the vault's own calendar rules in ~/vault/scripts/format_calendar.py (declined, Ideal Week,
@@ -23,6 +24,9 @@ the 5-hour session and of the week is used, and when each resets. Percentages an
 codex is the newest rate-limit reading Codex wrote into its own session logs
 (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl), as of its last use. facts.py reads the Mac's logs
 with read_codex() too and keeps whichever reading is newer.
+
+load is the VPS's own load averages and core count (read_load()); facts.py reads the Mac's with it
+too.
 
 Written for Python 3.9 (the Mac's /usr/bin/python3) and later.
 """
@@ -207,6 +211,15 @@ def read_codex(folder=CODEX_SESSIONS):
     return best
 
 
+def read_load():
+    """This machine's load averages over 1, 5 and 15 minutes and its core count, or None."""
+    try:
+        averages = os.getloadavg()
+    except OSError:
+        return None
+    return {'avg': [round(a, 2) for a in averages], 'cores': os.cpu_count() or 1}
+
+
 if __name__ == '__main__':
     json.dump({'events': read_calendar(), 'sessions': read_sessions(),
-               'claude_usage': read_claude_usage(), 'codex': read_codex()}, sys.stdout)
+               'claude_usage': read_claude_usage(), 'codex': read_codex(), 'load': read_load()}, sys.stdout)

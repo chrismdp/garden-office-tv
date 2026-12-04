@@ -364,8 +364,9 @@ class BuildFacts(unittest.TestCase):
     def test_writes_exactly_the_contract_and_nothing_else(self):
         facts = build_facts(NOW, [event(at(30, 10))], [], {'r': [run(1, 'failure', '2026-11-30T08:00:00Z')]})
         self.assertEqual(list(facts), ['generated_at', 'meetings', 'talks_away', 'agents_waiting',
-                                       'builds_failed', 'posts_hot', 'usage'])
+                                       'builds_failed', 'posts_hot', 'usage', 'load'])
         self.assertEqual(facts['usage'], {})
+        self.assertEqual(facts['load'], {})
         self.assertEqual(facts['generated_at'], '2026-11-30T09:00:00+00:00')
         self.assertEqual(facts['posts_hot'], [])
         self.assertEqual(len(facts['meetings']), 1)

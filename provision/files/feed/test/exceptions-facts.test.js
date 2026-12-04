@@ -3,21 +3,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  RANK, meetingRule, leaveRule, talkRule, agentRule, buildRule, postRule, parcelRule, exceptionsFrom,
+  RANK, meetingRule, leaveRule, talkRule, agentRule, buildRule, postRule, parcelRule, loadRule, exceptionsFrom,
 } from "../lib/exceptions.js";
 
 const MIN = 60_000;
 const H = 60 * MIN;
 const at = (iso) => Date.parse(iso);
-const facts = (extra) => ({ fresh: true, meetings: [], talksAway: [], agentsWaiting: [], buildsFailed: [], postsHot: [], ...extra });
+const facts = (extra) => ({ fresh: true, meetings: [], talksAway: [], agentsWaiting: [], buildsFailed: [], postsHot: [], load: [], ...extra });
 const meeting = (start, extra = {}) => ({
   start: at(start), end: at(start) + H, title: "Design review", with: "Sarah", kind: "video", leaveBy: null, train: null, ...extra,
 });
 
 // --- The ranking --------------------------------------------------------------------------
 
-test("the ranking, highest first: leave by under 10 min, meeting soon, leave by, agent, build, rain, parcel, car, major news, talk, decisions, needs you, factory stuck, project stuck, post", () => {
-  const order = ["leaveUrgent", "meeting", "leave", "agent", "build", "rain", "parcel", "car", "news", "talk", "decisions", "needs", "factory", "stuck", "post"];
+test("the ranking, highest first: leave by under 10 min, meeting soon, leave by, agent, build, rain, parcel, car, busy machine, major news, talk, decisions, needs you, factory stuck, project stuck, post", () => {
+  const order = ["leaveUrgent", "meeting", "leave", "agent", "build", "rain", "parcel", "car", "load", "news", "talk", "decisions", "needs", "factory", "stuck", "post"];
   const ranks = order.map((id) => RANK[id]);
   assert.deepEqual(Object.keys(RANK).sort(), [...order].sort(), "every rule ranked");
   assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), "highest first");
@@ -181,4 +181,20 @@ test("the board ranks the new cards with the old ones, three at most, and marks 
     }),
   });
   assert.deepEqual(list.map((e) => [e.id, e.rank]), [["leave", 1], ["meeting", 2], ["agent", 4]]);
+});
+
+// --- A busy machine -----------------------------------------------------------------------
+
+test("busy machine: the 5-minute load at or above the core count; the busiest for its size first", () => {
+  const now = new Date("2026-12-04T22:00:00Z");
+  const m = (name, one, five, fifteen, cores) => ({ name, one, five, fifteen, cores });
+  const card = (...load) => loadRule({ facts: facts({ load }), now });
+  assert.equal(card(m("VPS", 9, 3.99, 2, 4)), null, "just under its cores over 5 minutes, whatever the last minute");
+  const at = card(m("VPS", 4.4, 4, 2.04, 4));
+  assert.deepEqual([at.id, at.rank, at.text, at.why], ["load", RANK.load, "VPS busy · load 4.0 on 4 cores", "1 min 4.4 · 15 min 2.0"]);
+  const both = card(m("Mac", 13, 12.4, 8, 10), m("VPS", 9.6, 7.2, 4.1, 4));
+  assert.equal(both.text, "VPS busy · load 7.2 on 4 cores", "1.8 per core beats 1.24");
+  assert.equal(both.why, "1 min 9.6 · 15 min 4.1 · Mac busy too");
+  assert.equal(card(m("Mac", 13, 12.4, 8, 10), m("VPS", 1, 1, 1, 4)).text, "Mac busy · load 12.4 on 10 cores");
+  assert.equal(loadRule({ facts: { ...facts({ load: [m("VPS", 9, 9, 9, 4)] }), fresh: false }, now }), null, "never on a stale file");
 });

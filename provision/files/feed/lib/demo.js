@@ -9,7 +9,7 @@
 import { summarise, goalsFrom } from "./sid.js";
 import { assignSlots, pickShown } from "./slots.js";
 import { leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay } from "./factory.js";
-import { decisionCards, needsCards, rankExceptions, aboveRain } from "./exceptions.js";
+import { decisionCards, needsCards, loadRule, rankExceptions, aboveRain } from "./exceptions.js";
 import { applyEntities, homeView } from "./home.js";
 import { homeFixture } from "./home-fixture.js";
 import { marketsView } from "./markets.js";
@@ -98,12 +98,14 @@ function demoUsage(now) {
   return usageView({ fresh: true, usage }, now);
 }
 
-// The cards: a made-up decision and a made-up ask from the build factory, through the real rules.
+// The cards: a made-up decision, a made-up ask from the build factory and a busy VPS, through
+// the real rules.
 function demoExceptions(world, now) {
   const projectNames = Object.fromEntries(world.projects.map((p) => [p.id, p.name]));
   const cards = [
     ...decisionCards({ world: { fresh: true, decisions: world.decisions, projectNames }, now }),
     ...needsCards({ factory: { fresh: true, needs: [{ number: 214, title: "Add a dark mode to the settings page" }] } }),
+    loadRule({ facts: { fresh: true, load: [{ name: "VPS", one: 7.8, five: 6.4, fifteen: 3.2, cores: 4 }] } }),
   ];
   return rankExceptions(cards).map(({ id, rank, text, why }) => ({ id, rank, text, why, urgent: aboveRain({ rank }) }));
 }

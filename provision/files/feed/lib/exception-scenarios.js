@@ -6,7 +6,7 @@ const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const home = (extra) => ({ fresh: true, plug: "EV Connected", chrisHome: true, soc: 60, weather: "cloudy", ...extra });
 const world = (extra) => ({ fresh: true, decisions: [], projects: [], lastDoneAt: {}, ...extra });
-const facts = (extra) => ({ fresh: true, meetings: [], talksAway: [], agentsWaiting: [], buildsFailed: [], postsHot: [], ...extra });
+const facts = (extra) => ({ fresh: true, meetings: [], talksAway: [], agentsWaiting: [], buildsFailed: [], postsHot: [], load: [], ...extra });
 
 // The still for the parcel scene: the package camera's own when Home Assistant is there (the
 // feed fetches it when the scene is raised), or this drawing of a box on a doorstep.
@@ -48,6 +48,11 @@ export const SCENARIOS = {
     now: new Date("2026-01-15T12:00:00Z"),
     facts: facts({ talksAway: [{ start: Date.parse("2026-01-16T10:00:00Z"), title: "AI for engineering leaders", where: "London" }] }),
   }),
+  // Both machines busy: the VPS the more so for its size.
+  load: (now) => ({ now, facts: facts({ load: [
+    { name: "VPS", one: 9.6, five: 7.2, fifteen: 4.1, cores: 4 },
+    { name: "Mac", one: 13.2, five: 12.4, fifteen: 8.3, cores: 10 },
+  ] }) }),
   post: (now) => ({ now, facts: facts({ postsHot: [{ title: "Most AI pilots fail for one boring reason", platform: "linkedin", metric: "impressions", reach: 2415, today: 1288, usual: 157 }] }) }),
   news: (now, since = now) => ({
     now,

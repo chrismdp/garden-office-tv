@@ -11,6 +11,7 @@ export const FACTS_FRESH_MS = 10 * 60_000;
 const KINDS = new Set(["video", "in_person", "other"]);
 const STATUSES = new Set(["on_time", "delayed", "cancelled"]);
 const PLATFORMS = new Set(["linkedin", "twitter", "youtube", "bluesky"]);
+const MACHINES = [["vps", "VPS"], ["mac", "Mac"]];
 
 const time = (v) => (typeof v === "string" ? Date.parse(v) : NaN);
 const timeOrNull = (v) => { const t = time(v); return Number.isFinite(t) ? t : null; };
@@ -29,6 +30,18 @@ function trainFrom(t) {
     delayMin: num(t.delay_min),
     platform: t.platform == null ? null : words(String(t.platform)),
   };
+}
+
+// load: {vps: {avg: [1 min, 5 min, 15 min], cores}, mac: {...}}, each machine left out when unread.
+function loadFrom(raw) {
+  if (!raw || typeof raw !== "object") return [];
+  return MACHINES.flatMap(([key, name]) => {
+    const m = raw[key];
+    const avg = Array.isArray(m?.avg) ? m.avg.map(num) : [];
+    const cores = num(m?.cores);
+    return avg.length === 3 && avg.every((v) => v != null) && cores > 0
+      ? [{ name, one: avg[0], five: avg[1], fifteen: avg[2], cores }] : [];
+  });
 }
 
 function meetingsFrom(raw) {
@@ -84,6 +97,7 @@ export function factsFrom(text, now) {
         ? [{ title, platform: p.platform, metric: p.metric, reach, today, usual }] : [];
     }),
     // Claude's and Codex's usage limits, read whole by lib/usage.js.
+    load: loadFrom(raw.load),
     usage: raw.usage && typeof raw.usage === "object" && !Array.isArray(raw.usage) ? raw.usage : null,
   };
 }

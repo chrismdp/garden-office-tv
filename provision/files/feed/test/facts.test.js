@@ -60,5 +60,13 @@ test("fresh facts keep only well-formed entries, with times as milliseconds", ()
 
 test("missing lists are empty", () => {
   const f = factsFrom(JSON.stringify({ generated_at: "2026-11-30T09:59:00Z" }), now);
-  assert.deepEqual([f.meetings, f.talksAway, f.agentsWaiting, f.buildsFailed, f.postsHot], [[], [], [], [], []]);
+  assert.deepEqual([f.meetings, f.talksAway, f.agentsWaiting, f.buildsFailed, f.postsHot, f.load], [[], [], [], [], [], []]);
+});
+
+test("each machine's load: three averages and a core count, VPS then Mac, a malformed one left out", () => {
+  const f = factsFrom(file({ load: { mac: { avg: [3.1, 2.5, 2], cores: 10 }, vps: { avg: [1, "x", 1], cores: 4 } } }), now);
+  assert.deepEqual(f.load, [{ name: "Mac", one: 3.1, five: 2.5, fifteen: 2, cores: 10 }]);
+  const both = factsFrom(file({ load: { mac: { avg: [1, 1, 1], cores: 8 }, vps: { avg: [2, 2, 2], cores: 0 } } }), now);
+  assert.deepEqual(both.load.map((m) => m.name), ["Mac"], "no cores, no card");
+  assert.deepEqual(factsFrom(file({ load: { vps: { avg: [2, 2, 2], cores: 4 }, mac: { avg: [1, 1, 1], cores: 8 } } }), now).load.map((m) => m.name), ["VPS", "Mac"]);
 });
