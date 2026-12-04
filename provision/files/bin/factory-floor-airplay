@@ -38,14 +38,13 @@ export LANG=en_GB.UTF-8
 # playbin2 ("-hls 2") deadlocks on that seek whenever the playlist carries its audio separately,
 # as YouTube's does, so this uses playbin3 (plain -hls). YouTube's playlist mixes H.264 in MPEG-TS
 # with VP9 in MP4; after the seek playbin3 was handed TS data in its MP4 reader and stopped, so
-# -custom offers only H.264. It also caps it at 720p, which cut down the smearing at YouTube's
-# segment joins before its cause was found. YouTube pads the end of every TS segment with
-# packets that carry no picture data, and GStreamer's tsdemux took the padding for lost packets
-# and threw away the first frame of the next segment, so the picture smeared until the next
-# full frame. Our patch (youtube-ts-continuity.patch) renumbers the packets as if the padding
-# were not there (3 December 2026, UxPlay 1.74 and GStreamer 1.28.9). The cap stays until a
-# real cast confirms the fix. No -fs: cage already makes every window fill the screen, and
-# 1.73.7 crashed with -fs and -hls.
+# -custom offers only H.264, up to 1080p. YouTube pads the end of every TS segment with packets
+# that carry no picture data, and GStreamer's tsdemux took the padding for lost packets and
+# threw away the first frame of the next segment, so the picture smeared until the next full
+# frame. Our patch (youtube-ts-continuity.patch) renumbers the packets as if the padding were
+# not there (3 December 2026, UxPlay 1.74 and GStreamer 1.28.9). With it, 75 s of 1080p60 lost
+# no frames and took about 30% of one core to decode and re-encode (4 December 2026).
+# No -fs: cage already makes every window fill the screen, and 1.73.7 crashed with -fs and -hls.
 # Decode the cast's H.264 on the GPU: vah264dec, ranked above the software avdec_h264. It takes
 # uxplay from about 50% of a core to 6% and removes the late frames (2 December 2026).
 export GST_PLUGIN_FEATURE_RANK=vah264dec:MAX
@@ -92,4 +91,4 @@ cast+=" ! udpsink host=127.0.0.1 port=5602"
 ) &
 
 # Line-buffered, so the journal has each line when it happens rather than in blocks.
-exec stdbuf -oL -eL /usr/bin/uxplay -n "Garden Office TV" -nh -vs "$cast" -vrtp "$mirror" -hls -custom "AVC:720;HEVC:0;VP9:0;AV1:0"
+exec stdbuf -oL -eL /usr/bin/uxplay -n "Garden Office TV" -nh -vs "$cast" -vrtp "$mirror" -hls -custom "AVC:1080;HEVC:0;VP9:0;AV1:0"
