@@ -207,6 +207,9 @@ test("fetchFactory: Chris is needed where the newest factory question is newer t
     const f = await fetchFactory(gh.url, TOKEN, fetch, NOW);
     assert.equal(f.needsMe, 4, "1, 4, 5 and 7");
     assert.deepEqual(f.needsMeItems.map((i) => i.number), [7, 5, 4], "the latest updated first, three at most");
+    gh.failCommitsWith = 403;
+    const noCommits = await fetchFactory(gh.url, TOKEN, fetch, NOW);
+    assert.equal(noCommits.needsMe, 3, "commits that cannot be read: his yes after the question answers a drawing, and nothing else fails");
   } finally {
     await gh.close();
   }

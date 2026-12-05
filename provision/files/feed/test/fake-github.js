@@ -33,6 +33,7 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
     failWith: null, // an HTTP status to answer every request with, or null
     failListsWith: null, // an HTTP status to answer the closed and merged searches with, or null
     failLookupsWith: null, // an HTTP status to answer the files and timeline requests with, or null
+    failCommitsWith: null, // an HTTP status to answer a pull request's commits with, or null
     failFilesWith: null, // an HTTP status to answer the file contents requests with, or null
   };
   const server = http.createServer((req, res) => {
@@ -92,8 +93,12 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
       const page = Number(url.searchParams.get("page") ?? 1);
       return send(200, all.slice((page - 1) * 100, page * 100));
     }
-    const commit = /^\/repos\/chrismdp\/seeitdone\/commits\/(\w+)$/.exec(url.pathname);
-    if (commit) return fake.commits[commit[1]] ? send(200, { sha: commit[1], commit: { committer: { date: fake.commits[commit[1]] } } }) : send(404, { message: "Not Found" });
+    const pullCommits = /^\/repos\/chrismdp\/seeitdone\/pulls\/(\d+)\/commits$/.exec(url.pathname);
+    if (pullCommits && fake.failCommitsWith) return send(fake.failCommitsWith, { message: "Resource not accessible by personal access token" });
+    if (pullCommits) {
+      const sha = fake.pulls.find((p) => String(p.number) === pullCommits[1])?.head?.sha;
+      return send(200, fake.commits[sha] ? [{ sha, commit: { committer: { date: fake.commits[sha] } } }] : []);
+    }
     if (url.pathname === "/repos/chrismdp/seeitdone/actions/workflows/sweep.yml/runs") return send(200, { total_count: fake.sweeps.length, workflow_runs: fake.sweeps.slice(0, 1) });
     const content = /^\/repos\/chrismdp\/seeitdone\/contents\/(.+)$/.exec(url.pathname);
     if (content && fake.failFilesWith) return send(fake.failFilesWith, { message: "Resource not accessible by personal access token" });

@@ -130,6 +130,14 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
       if (got.length < 100) return all;
     }
   };
+  const newestCommit = async (number) => {
+    let newest = "";
+    for (let page = 1; ; page++) {
+      const got = await list(`pulls/${number}/commits?per_page=100&page=${page}`, "pull request commits");
+      for (const c of got) if (String(c?.commit?.committer?.date ?? "") > newest) newest = String(c.commit.committer.date);
+      if (got.length < 100) return newest;
+    }
+  };
   const [fresh, toBuild, openIssues, held, pulls, asked, sweeps, sweepFile, drawingFile, recent, queuedRuns, runningRuns, lands] = await Promise.all([
     search(base, token, fetchImpl, NEW_SEARCH),
     search(base, token, fetchImpl, BUILD_SEARCH, { all: true }),
@@ -158,9 +166,11 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
     const answers = said.filter(isAnswer);
     if (String(question.body).includes("<!-- drawing -->")) {
       const pull = pulls.find((p) => p.number === item.number);
-      const commit = pull ? await getJson(`${base}/repos/${REPO}/commits/${pull.head.sha}`, "commit", token, fetchImpl) : null;
-      const committed = String(commit?.commit?.committer?.date ?? "");
-      return answers.some((a) => String(a.body).includes(DRAWING_YES) && String(a.created_at) > committed) ? null : item;
+      // The newest commit comes from the pull request's own list (Pull requests read); if that
+      // cannot be read, his yes must at least come after the question.
+      const committed = pull ? await newestCommit(pull.number).catch(() => "") : "";
+      const after = committed || String(question.created_at);
+      return answers.some((a) => String(a.body).includes(DRAWING_YES) && String(a.created_at) > after) ? null : item;
     }
     const answered = answers.at(-1);
     return answered && String(answered.created_at) > String(question.created_at) ? null : item;
