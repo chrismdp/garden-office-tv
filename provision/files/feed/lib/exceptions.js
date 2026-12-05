@@ -18,7 +18,7 @@ const DAY = 24 * H;
 // call mode.
 export const RANK = {
   leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8, load: 9,
-  news: 10, talk: 11, decisions: 12, needs: 13, queue: 14, factory: 15, stuck: 16, post: 17,
+  news: 10, talk: 11, decisions: 12, queue: 13, factory: 14, stuck: 15, post: 16,
 };
 export const aboveRain = (card) => card.rank < RANK.rain;
 
@@ -252,16 +252,16 @@ export function postRule({ facts }) {
 // facts.load: [{name, one, five, fifteen, cores}], the VPS's and the Mac's load averages.
 
 // A machine is busy while its 5-minute load average is at or above its core count: more work
-// waiting than cores to run it, for minutes rather than a blip. One card, the busiest for its
-// size; the other named in the why if it is busy too.
+// waiting than cores to run it, for minutes rather than a blip. One card, "Mac busy" or "Mac and
+// VPS busy", the busiest for its size first; the why is each busy machine's 1, 5 and 15-minute
+// load, "76.9 / 98.9 / 97.8", named when there are two (Chris knows what they mean).
 export function loadRule({ facts }) {
   if (!facts?.fresh || !facts.load?.length) return null;
   const busy = facts.load.filter((m) => m.five >= m.cores).sort((a, b) => b.five / b.cores - a.five / a.cores);
   if (!busy.length) return null;
-  const [top, other] = busy;
-  const one = (v) => v.toFixed(1);
-  return ex("load", `${top.name} busy \u00b7 load ${one(top.five)} on ${top.cores} cores`,
-    `1 min ${one(top.one)} \u00b7 15 min ${one(top.fifteen)}${other ? ` \u00b7 ${other.name} busy too` : ""}`);
+  const three = (m) => [m.one, m.five, m.fifteen].map((v) => v.toFixed(1)).join(" / ");
+  const why = busy.length === 1 ? three(busy[0]) : busy.map((m) => `${m.name} ${three(m)}`).join(" \u00b7 ");
+  return ex("load", `${busy.map((m) => m.name).join(" and ")} busy`, why);
 }
 
 // --- A major story on BBC News ------------------------------------------------------------
@@ -296,14 +296,6 @@ export function queueRule({ factory }) {
   return ex("queue", `machine.dev job queued ${Math.floor(late.waitMs / MIN)} min`, why || null);
 }
 
-// --- What needs Chris in the build factory -------------------------------------------------
-// factory.needs: [{number, title}], the issues and pull requests labelled needs-chris, the latest
-// updated first. A card for each, "#328 needs you", its title as the why. Live figures only.
-export function needsCards({ factory }) {
-  if (!factory?.fresh || !Array.isArray(factory.needs)) return [];
-  return factory.needs.map((n) => ({ ...ex("needs", `#${n.number} needs you`, n.title || null), id: `needs-${n.number}` }));
-}
-
 // --- The parcel at the door -----------------------------------------------------------------
 // parcel: {at, image} from the package camera's event (Home Assistant), or null. Shown for two
 // hours: Home Assistant does not say when the parcel has been taken in.
@@ -330,7 +322,7 @@ export function rankExceptions(list) {
 }
 
 // input: {now, home, forecast, world, history, facts, parcel, factory, news}. Each rule gives one
-// card or none; the decisions and what needs Chris give a card for each, the decisions two at most.
+// card or none; the decisions give a card each, two at most.
 export function exceptionsFrom(input) {
-  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...decisionCards(input), ...needsCards(input)]);
+  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...decisionCards(input)]);
 }

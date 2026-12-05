@@ -10,12 +10,8 @@ import fs from "node:fs";
 export const GITHUB_API = "https://api.github.com";
 const REPO = "chrismdp/seeitdone";
 
-// What waits on Chris: issues and pull requests labelled needs-chris, the factory's one signal
-// for a question only he can answer. Search insists on is:issue or is:pr, so it is two searches.
+// The label on an issue or pull request waiting on Chris: neither new, building nor stuck.
 const NEEDS_LABEL = "needs-chris";
-const NEEDS_ME = [`is:issue is:open label:${NEEDS_LABEL}`, `is:pr is:open label:${NEEDS_LABEL}`];
-// What needs Chris is also listed, the latest updated first, as many as the board has cards.
-const NEEDS_SHOWN = 3;
 // The stages an issue moves through, in order, as the screen names them: new (waiting for the
 // spec check), building (labelled build, no pull request open for it yet) and in review (an open
 // pull request on a build/ branch, until it merges).
@@ -35,7 +31,7 @@ const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 // "Spec check of issue N", "Land or fix build/issue-N-part-K").
 const runIssue = (r) => branchIssue(r?.head_branch) ?? /\bissue[ -](\d+)\b/i.exec(String(r?.display_title ?? ""))?.[1];
 const landBranch = (r) => /^Land or fix (\S+)/.exec(String(r?.display_title ?? ""))?.[1] ?? r?.head_branch;
-// The runners whose queues the screen shows, by a job's runs-on labels. machine.dev drops a job
+// The runners whose running and queued jobs the screen shows, by a job's runs-on labels. machine.dev drops a job
 // still queued at 15 minutes, so one queued over 10 is late.
 export const RUNNERS = ["machine", "mac", "vps"];
 const runnerOf = (labels) => labels.some((l) => String(l).startsWith("machine/")) ? "machine"
@@ -67,16 +63,16 @@ async function getJson(url, what, token, fetchImpl) {
 
 const searchUrl = (base, query, params) => `${base}/search/issues?q=${encodeURIComponent(`${query} repo:${REPO}`)}&${params}`;
 
-async function search(base, token, fetchImpl, query, { latest = 0, all = false } = {}) {
-  const order = latest ? "&sort=updated&order=desc" : all ? "&sort=created&order=asc" : "";
-  const body = await getJson(searchUrl(base, query, `per_page=${all ? 100 : latest || 1}${order}`), "search", token, fetchImpl);
+async function search(base, token, fetchImpl, query, { all = false } = {}) {
+  const order = all ? "&sort=created&order=asc" : "";
+  const body = await getJson(searchUrl(base, query, `per_page=${all ? 100 : 1}${order}`), "search", token, fetchImpl);
   if (!Number.isInteger(body?.total_count)) throw new Error("GitHub search has no total_count");
   return body;
 }
 
-// {needsMe, needsMeItems, stuck, stuckReason, new, building, inReview, queues}: the requests run
-// together, and any one failing fails the lot, so the figures always come from one moment.
-// queues: {machine, mac, vps}, each {queued, oldestMs}, and late: the machine.dev job queued
+// {stuck, stuckReason, new, building, inReview, queues, late}: the requests run together, and any
+// one failing fails the lot, so the figures always come from one moment.
+// queues: {machine, mac, vps}, each {running, queued, oldestMs}, and late: the machine.dev job queued
 // longest when over 10 minutes, {name, run, waitMs}, or null.
 export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new Date()) {
   const base = baseUrl.replace(/\/+$/, "");
@@ -89,8 +85,7 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
   };
   const runs = (params) => list(`actions/runs?per_page=100&${params}`, "workflow runs", "workflow_runs");
   const since = new Date(t - QUIET_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const [needs, fresh, toBuild, pulls, recent, queuedRuns, runningRuns, lands] = await Promise.all([
-    Promise.all(NEEDS_ME.map((q) => search(base, token, fetchImpl, q, { latest: NEEDS_SHOWN }))),
+  const [fresh, toBuild, pulls, recent, queuedRuns, runningRuns, lands] = await Promise.all([
     search(base, token, fetchImpl, NEW_SEARCH),
     search(base, token, fetchImpl, BUILD_SEARCH, { all: true }),
     list("pulls?state=open&per_page=100", "pull requests"),
@@ -120,10 +115,11 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
   const stuckPulls = buildPulls.filter((p) => !labelled(p) && FAILED.has(latestLand.get(p.head.ref)?.conclusion));
   const stuck = [...stuckIssues, ...stuckPulls].sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
 
-  const queues = Object.fromEntries(RUNNERS.map((k) => [k, { queued: 0, oldestMs: null }]));
+  const queues = Object.fromEntries(RUNNERS.map((k) => [k, { running: 0, queued: 0, oldestMs: null }]));
   let late = null;
   for (const j of jobs) {
     const k = runnerOf((j.labels ?? []).map(String));
+    if (k && j.status === "in_progress") queues[k].running += 1;
     if (!k || !WAITING.has(j.status)) continue;
     const wait = t - Date.parse(j.created_at);
     const q = queues[k];
@@ -132,13 +128,7 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
     if (k === "machine" && wait > LATE_MS && !(late && late.waitMs >= wait)) late = { name: String(j.name ?? ""), run: j.run, waitMs: wait };
   }
 
-  const needsMeItems = needs.flatMap((body) => body.items ?? [])
-    .sort((a, b) => String(b?.updated_at ?? "").localeCompare(String(a?.updated_at ?? "")))
-    .slice(0, NEEDS_SHOWN)
-    .map((i) => ({ number: i.number, title: String(i.title ?? "") }));
   return {
-    needsMe: needs.reduce((sum, body) => sum + body.total_count, 0),
-    needsMeItems,
     stuck: stuck.length,
     stuckReason: stuck.length ? String(stuck[0].title ?? "") || null : null,
     new: fresh.total_count,
@@ -384,8 +374,8 @@ export function mergedBehind(today, week) {
 // mean plus three standard deviations. One sample of the figures an hour, kept 14 days, gives
 // each its limit once it has a day of samples.
 
-// The figures sampled: the three stages, what waits on Chris, and the 7-day lead time (ms).
-export const FIGURES = [...STAGES, "needsMe", "leadTime"];
+// The figures sampled: the three stages and the 7-day lead time (ms).
+export const FIGURES = [...STAGES, "leadTime"];
 const SAMPLE_MS = H;
 const WINDOW_MS = 14 * 24 * SAMPLE_MS;
 const MIN_SAMPLES = 24;

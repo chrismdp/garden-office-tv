@@ -100,14 +100,10 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
 
 // The searches the factory sends every 2 minutes, with today's live numbers.
 export const Q = {
-  needsIssues: "is:issue is:open label:needs-chris repo:chrismdp/seeitdone",
-  needsPulls: "is:pr is:open label:needs-chris repo:chrismdp/seeitdone",
   new: "is:issue is:open -label:build -label:later -label:needs-chris repo:chrismdp/seeitdone",
   build: "is:issue is:open label:build -label:needs-chris repo:chrismdp/seeitdone",
 };
 export const LIVE_COUNTS = {
-  [Q.needsIssues]: 1,
-  [Q.needsPulls]: 0,
   [Q.new]: 4,
   [Q.build]: 8,
 };

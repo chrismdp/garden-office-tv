@@ -203,22 +203,22 @@ function fitWarning() {
 }
 document.fonts.ready.then(fitWarning);
 
-// --- The factory's runner queues: "machine.dev 3 · 11 m • Mac 1 · 2 m • VPS 0 queued" ----------
-// The jobs waiting on each runner and how long the oldest has waited; machine.dev's in red past
-// 10 minutes, since machine.dev drops a job queued 15. No figures, no line. Too wide for the
-// column, it steps down like the usage line: a narrower gap, then a smaller type.
+// --- The factory's workers: "Running machine.dev 4 (1 queued · 11 m) • Mac 1 • VPS 1" ----------
+// The jobs running on each runner, and any waiting with how long the oldest has waited;
+// machine.dev's in red when one has waited past 10 minutes, since machine.dev drops a job queued
+// 15. No figures, no line. Too wide for the column, it steps down like the usage line.
 const RUNNER_NAMES = [["machine", "machine.dev"], ["mac", "Mac"], ["vps", "VPS"]];
 const RUNNER_LATE_MS = 10 * 60_000;
 function renderRunners(f) {
   const el = $("runners");
   const r = f?.runners;
   el.classList.toggle("dim", f?.source === "sample" || Boolean(f?.stale));
-  const html = !r ? "" : RUNNER_NAMES.map(([k, name]) => {
-    const q = r[k] ?? { queued: 0, oldestMs: null };
-    const wait = q.queued > 0 && Number.isFinite(q.oldestMs) ? ` · ${Math.floor(q.oldestMs / 60_000)} m` : "";
+  const html = !r ? "" : "Running " + RUNNER_NAMES.map(([k, name]) => {
+    const q = r[k] ?? {};
+    const waiting = q.queued > 0 ? ` (${q.queued} queued${Number.isFinite(q.oldestMs) ? ` · ${Math.floor(q.oldestMs / 60_000)} m` : ""})` : "";
     const late = k === "machine" && q.queued > 0 && q.oldestMs > RUNNER_LATE_MS;
-    return `<span class="${late ? "late" : ""}">${name} <span class="v">${q.queued}</span>${wait}</span>`;
-  }).join('<span class="sep">•</span>') + " queued";
+    return `<span class="${late ? "late" : ""}">${name} <span class="v">${q.running ?? 0}</span>${waiting}</span>`;
+  }).join('<span class="sep">•</span>');
   if (el.dataset.html === html) return;
   el.dataset.html = html;
   el.innerHTML = html;

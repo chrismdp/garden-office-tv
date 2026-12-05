@@ -296,7 +296,7 @@ export async function startFeed({
     const over = factoryOver(figures, limits);
     return {
       ...head,
-      needsMe: f.needsMe, stuck: f.stuck, stuckReason: f.stuckReason,
+      stuck: f.stuck, stuckReason: f.stuckReason,
       queues: Object.fromEntries(STAGES.map((k) => [k, f[k]])),
       runners: f.queues ?? null,
       // The lead time's red follows the flow's own freshness; the rest, the queues'.
@@ -321,7 +321,7 @@ export async function startFeed({
   // The stuck card reads live GitHub figures that are not stale, never the sample.
   function factoryFacts(t) {
     const v = factorySource.view(t);
-    return v.world && { fresh: githubConfigured && !v.stale, stuck: v.world.stuck, stuckReason: v.world.stuckReason, needs: v.world.needsMeItems ?? [], late: v.world.late ?? null };
+    return v.world && { fresh: githubConfigured && !v.stale, stuck: v.world.stuck, stuckReason: v.world.stuckReason, late: v.world.late ?? null };
   }
 
   // The major news card reads a BBC News read that is not stale.

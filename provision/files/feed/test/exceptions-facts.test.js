@@ -16,8 +16,8 @@ const meeting = (start, extra = {}) => ({
 
 // --- The ranking --------------------------------------------------------------------------
 
-test("the ranking, highest first: leave by under 10 min, meeting soon, leave by, agent, build, rain, parcel, car, busy machine, major news, talk, decisions, needs you, machine.dev queue, factory stuck, project stuck, post", () => {
-  const order = ["leaveUrgent", "meeting", "leave", "agent", "build", "rain", "parcel", "car", "load", "news", "talk", "decisions", "needs", "queue", "factory", "stuck", "post"];
+test("the ranking, highest first: leave by under 10 min, meeting soon, leave by, agent, build, rain, parcel, car, busy machine, major news, talk, decisions, machine.dev queue, factory stuck, project stuck, post", () => {
+  const order = ["leaveUrgent", "meeting", "leave", "agent", "build", "rain", "parcel", "car", "load", "news", "talk", "decisions", "queue", "factory", "stuck", "post"];
   const ranks = order.map((id) => RANK[id]);
   assert.deepEqual(Object.keys(RANK).sort(), [...order].sort(), "every rule ranked");
   assert.deepEqual(ranks, [...ranks].sort((a, b) => a - b), "highest first");
@@ -191,10 +191,10 @@ test("busy machine: the 5-minute load at or above the core count; the busiest fo
   const card = (...load) => loadRule({ facts: facts({ load }), now });
   assert.equal(card(m("VPS", 9, 3.99, 2, 4)), null, "just under its cores over 5 minutes, whatever the last minute");
   const at = card(m("VPS", 4.4, 4, 2.04, 4));
-  assert.deepEqual([at.id, at.rank, at.text, at.why], ["load", RANK.load, "VPS busy · load 4.0 on 4 cores", "1 min 4.4 · 15 min 2.0"]);
+  assert.deepEqual([at.id, at.rank, at.text, at.why], ["load", RANK.load, "VPS busy", "4.4 / 4.0 / 2.0"], "the 1, 5 and 15-minute loads alone");
   const both = card(m("Mac", 13, 12.4, 8, 10), m("VPS", 9.6, 7.2, 4.1, 4));
-  assert.equal(both.text, "VPS busy · load 7.2 on 4 cores", "1.8 per core beats 1.24");
-  assert.equal(both.why, "1 min 9.6 · 15 min 4.1 · Mac busy too");
-  assert.equal(card(m("Mac", 13, 12.4, 8, 10), m("VPS", 1, 1, 1, 4)).text, "Mac busy · load 12.4 on 10 cores");
+  assert.equal(both.text, "VPS and Mac busy", "1.8 per core beats 1.24");
+  assert.equal(both.why, "VPS 9.6 / 7.2 / 4.1 · Mac 13.0 / 12.4 / 8.0", "each named when there are two");
+  assert.equal(card(m("Mac", 13, 12.4, 8, 10), m("VPS", 1, 1, 1, 4)).text, "Mac busy");
   assert.equal(loadRule({ facts: { ...facts({ load: [m("VPS", 9, 9, 9, 4)] }), fresh: false }, now }), null, "never on a stale file");
 });

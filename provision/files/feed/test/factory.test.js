@@ -31,19 +31,17 @@ const MACHINE = ["machine/cpu=8/tenancy=spot"];
 const MAC = ["self-hosted", "macOS"];
 const VPS = ["self-hosted", "Linux", "vps-build"];
 
-test("fetchFactory sends the four searches, the pull requests, the runs and the jobs of active runs, with GitHub's headers and the token", async () => {
+test("fetchFactory sends the two searches, the pull requests, the runs and the jobs of active runs, with GitHub's headers and the token", async () => {
   const active = run(NOW, 5, { status: "in_progress" });
   const gh = await startFakeGithub({ counts: LIVE_COUNTS, pulls: [pull("build/issue-3-part-1")], runs: [active], jobs: { [active.id]: [] } });
   try {
     await fetchFactory(gh.url, TOKEN, fetch, NOW);
     const searches = gh.requests.filter((r) => r.path === "/search/issues");
     assert.deepEqual(searches.map((r) => r.params.q).sort(), Object.values(Q).sort());
-    assert.ok(!searches.some((r) => /assignee|review-requested|mentions|label:stuck|label:working/.test(r.params.q)), "only needs-chris says Chris is needed");
+    assert.ok(!searches.some((r) => /assignee|review-requested|mentions|label:stuck|label:working|is:open label:needs-chris/.test(r.params.q)), "what waits on Chris comes from See It Done, not GitHub");
     for (const r of searches) {
-      const needs = r.params.q === Q.needsIssues || r.params.q === Q.needsPulls;
       const build = r.params.q === Q.build;
-      const order = needs ? { sort: "updated", order: "desc" } : build ? { sort: "created", order: "asc" } : {};
-      assert.deepEqual(r.params, { q: r.params.q, per_page: needs ? "3" : build ? "100" : "1", ...order }, r.params.q);
+      assert.deepEqual(r.params, { q: r.params.q, per_page: build ? "100" : "1", ...(build ? { sort: "created", order: "asc" } : {}) }, r.params.q);
     }
     const at = (p) => gh.requests.filter((r) => r.path === p).map((r) => r.params);
     assert.deepEqual(at("/repos/chrismdp/seeitdone/pulls"), [{ state: "open", per_page: "100" }]);
@@ -54,7 +52,7 @@ test("fetchFactory sends the four searches, the pull requests, the runs and the 
     ]);
     assert.deepEqual(at("/repos/chrismdp/seeitdone/actions/workflows/land.yml/runs"), [{ per_page: "100" }]);
     assert.deepEqual(at(`/repos/chrismdp/seeitdone/actions/runs/${active.id}/jobs`), [{ per_page: "100" }]);
-    assert.equal(gh.requests.length, 10, "nothing else is asked");
+    assert.equal(gh.requests.length, 8, "nothing else is asked");
     gh.requests.forEach(sentHeaders);
   } finally {
     await gh.close();
@@ -143,7 +141,7 @@ test("fetchFactory: nothing stuck, no stuck reason", async () => {
   }
 });
 
-test("fetchFactory: the jobs waiting on machine.dev, the Mac and the VPS, the oldest wait each, and a machine.dev job queued over 10 minutes", async () => {
+test("fetchFactory: the jobs running and waiting on machine.dev, the Mac and the VPS, the oldest wait each, and a machine.dev job queued over 10 minutes", async () => {
   const a = run(NOW, 30, { status: "in_progress", display_title: "Add a dark mode" });
   const b = run(NOW, 12, { status: "queued", display_title: "Deploy" });
   const gh = await startFakeGithub({
@@ -160,9 +158,9 @@ test("fetchFactory: the jobs waiting on machine.dev, the Mac and the VPS, the ol
   try {
     const f = await fetchFactory(gh.url, TOKEN, fetch, NOW);
     assert.deepEqual(f.queues, {
-      machine: { queued: 3, oldestMs: 12 * MIN },
-      mac: { queued: 1, oldestMs: 8 * MIN },
-      vps: { queued: 1, oldestMs: 2 * MIN },
+      machine: { running: 1, queued: 3, oldestMs: 12 * MIN },
+      mac: { running: 0, queued: 1, oldestMs: 8 * MIN },
+      vps: { running: 0, queued: 1, oldestMs: 2 * MIN },
     });
     assert.deepEqual(f.late, { name: "test", run: "Deploy", waitMs: 12 * MIN }, "the longest waiting machine.dev job");
   } finally {
@@ -176,7 +174,7 @@ test("fetchFactory: nothing late while machine.dev's jobs have waited 10 minutes
   try {
     const f = await fetchFactory(gh.url, TOKEN, fetch, NOW);
     assert.equal(f.late, null);
-    assert.deepEqual(f.queues.vps, { queued: 0, oldestMs: null });
+    assert.deepEqual(f.queues.vps, { running: 0, queued: 0, oldestMs: null });
   } finally {
     await gh.close();
   }
@@ -207,44 +205,12 @@ test("fetchFactory fails when GitHub cannot be reached or answers without a coun
   await assert.rejects(fetchFactory("https://api.github.test", TOKEN, noRuns), /workflow runs has no list/);
 });
 
-test("the sample factory has every stage, something stuck with a reason, something waiting on Chris and the runner queues", () => {
+test("the sample factory has every stage, something stuck with a reason, and the runners", () => {
   const f = factoryFixture();
-  for (const k of [...STAGES, "needsMe", "stuck"]) assert.ok(Number.isInteger(f[k]), k);
-  assert.ok(f.needsMe > 0 && f.stuck > 0);
+  for (const k of [...STAGES, "stuck"]) assert.ok(Number.isInteger(f[k]), k);
+  assert.ok(f.stuck > 0);
   assert.equal(typeof f.stuckReason, "string");
-  for (const k of RUNNERS) assert.ok(Number.isInteger(f.queues[k].queued), k);
-});
-
-test("fetchFactory: what needs Chris, issues and pull requests labelled needs-chris together, the latest updated first, at most three", async () => {
-  const gh = await startFakeGithub({
-    counts: { ...LIVE_COUNTS, [Q.needsIssues]: 2, [Q.needsPulls]: 3 },
-    found: {
-      [Q.needsIssues]: [found(301, "Pick the goals view", "2026-12-03T09:00:00Z"), found(290, "Old ask", "2026-11-20T09:00:00Z")],
-      [Q.needsPulls]: [found(328, "The web and iPhone menus now show the same items", "2026-12-03T09:30:00Z"), found(320, "Tidy", "2026-12-01T09:00:00Z"), found(310, "Older", "2026-11-25T09:00:00Z")],
-    },
-  });
-  try {
-    const f = await fetchFactory(gh.url, TOKEN, fetch, NOW);
-    assert.equal(f.needsMe, 5, "the count is every labelled item");
-    assert.deepEqual(f.needsMeItems, [
-      { number: 328, title: "The web and iPhone menus now show the same items" },
-      { number: 301, title: "Pick the goals view" },
-      { number: 320, title: "Tidy" },
-    ]);
-  } finally {
-    await gh.close();
-  }
-});
-
-test("fetchFactory: nothing labelled, nothing needs Chris", async () => {
-  const gh = await startFakeGithub({ counts: { ...LIVE_COUNTS, [Q.needsIssues]: 0, [Q.needsPulls]: 0 } });
-  try {
-    const f = await fetchFactory(gh.url, TOKEN, fetch, NOW);
-    assert.equal(f.needsMe, 0);
-    assert.deepEqual(f.needsMeItems, []);
-  } finally {
-    await gh.close();
-  }
+  for (const k of RUNNERS) assert.ok(Number.isInteger(f.queues[k].queued) && Number.isInteger(f.queues[k].running), k);
 });
 
 // --- The flow table: lead time and merges, today (London) and the last 7 days ---------------
@@ -649,9 +615,9 @@ const figures = (n, extra = {}) => ({ ...Object.fromEntries(FIGURES.map((k) => [
 const hourly = (counts, key = "building") => counts.map((c, i) => ({ t: now.getTime() - (counts.length - 1 - i) * H, v: 2, ...figures(0), [key]: c }));
 const allFalse = Object.fromEntries(FIGURES.map((k) => [k, false]));
 
-test("the sampled figures are the three stages, needs me and the 7-day lead time", () => {
+test("the sampled figures are the three stages and the 7-day lead time", () => {
   assert.deepEqual(STAGES, ["new", "building", "inReview"]);
-  assert.deepEqual(FIGURES, ["new", "building", "inReview", "needsMe", "leadTime"]);
+  assert.deepEqual(FIGURES, ["new", "building", "inReview", "leadTime"]);
 });
 
 test("recordFactorySample keeps one sample of the figures an hour, for 14 days", () => {
@@ -663,14 +629,14 @@ test("recordFactorySample keeps one sample of the figures an hour, for 14 days",
   assert.equal(h.length, 2);
   assert.equal(h[1].leadTime, null, "no lead time is kept as none");
   h = recordFactorySample(h, t0 + 14 * DAY + 30 * 60_000, figures(5));
-  assert.deepEqual(h.map((s) => s.needsMe), [4, 5], "the first sample, over 14 days old, is dropped");
+  assert.deepEqual(h.map((s) => s.new), [4, 5], "the first sample, over 14 days old, is dropped");
 });
 
 test("factoryLimits is the mean plus three population standard deviations of the last 14 days", () => {
   // Twelve 2s and twelve 4s: mean 3, standard deviation 1, limit 6.
   const set = hourly([...Array(12).fill(2), ...Array(12).fill(4)]);
   assert.deepEqual(factoryLimits(set, now).building, { mean: 3, limit: 6 });
-  assert.deepEqual(factoryLimits(set, now).needsMe, { mean: 0, limit: 0 }, "all zero: the limit is 0");
+  assert.deepEqual(factoryLimits(set, now).new, { mean: 0, limit: 0 }, "all zero: the limit is 0");
   // A sample over 14 days old does not count.
   const ancient = { t: now.getTime() - 15 * DAY, ...figures(0), building: 500 };
   assert.equal(factoryLimits([ancient, ...set], now).building.limit, 6);
@@ -695,7 +661,7 @@ test("factoryOver: when every sample is the same, any count above it is over; no
   const limits = factoryLimits(hourly(Array(24).fill(5)), now);
   assert.equal(factoryOver(figures(0, { building: 5 }), limits).building, false);
   assert.equal(factoryOver(figures(0, { building: 6 }), limits).building, true);
-  assert.equal(factoryOver(figures(1), limits).needsMe, true, "every needs-me sample 0: 1 is over");
+  assert.equal(factoryOver(figures(1), limits).new, true, "every new sample 0: 1 is over");
   assert.equal(factoryOver(figures(0, { leadTime: null }), limits).leadTime, false, "no lead time this week");
   assert.deepEqual(factoryOver(figures(99), factoryLimits([], now)), allFalse);
 });
@@ -735,7 +701,6 @@ test("an older history file gives limits only for the figures it carried over", 
   const limits = factoryLimits(migrateFactoryHistory(old), now);
   assert.equal(limits.inReview.limit, 2);
   assert.equal(limits.building, null, "building's search changed: no limit from the old samples");
-  assert.equal(limits.needsMe, null);
   assert.equal(limits.new, null);
 });
 

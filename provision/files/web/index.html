@@ -109,8 +109,8 @@
   #flow.dim .line, #flow.dim .line .avg, #flow.dim .line [data-k] .v { color: var(--quiet); }
   #flow .warning:has(> .v:empty) { display: none; }
   #flow .warning { height: 30px; margin-top: 2px; font-size: 22px; line-height: 30px; color: var(--red); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* The factory's runner queues, one quiet line under the factory line: the jobs waiting on
-     machine.dev, the Mac and the VPS, each with how long the oldest has waited. Too wide, it steps
+  /* The factory's workers, one quiet line under the factory line: the jobs running on
+     machine.dev, the Mac and the VPS, and any waiting with how long the oldest has waited. Too wide, it steps
      down like the usage line. machine.dev's goes
      red past 10 minutes, as machine.dev drops a job at 15. Dimmed with stale or sample figures. */
   #runners { --fit: 1; font-size: calc(24px * var(--fit)); line-height: 38px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }

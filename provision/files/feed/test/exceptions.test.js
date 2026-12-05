@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  MAX_SHOWN, londonTime, carRule, rainRule, decisionCards, stuckRule, factoryRule, queueRule, needsCards,
+  MAX_SHOWN, londonTime, carRule, rainRule, decisionCards, stuckRule, factoryRule, queueRule,
   exceptionsFrom, rankExceptions, forecastFrom, RANK,
 } from "../lib/exceptions.js";
 
@@ -125,8 +125,9 @@ test("decisions: stale or sample data raises nothing, and the cards are not urge
 });
 
 test("decisions: the cards take their place on the board, below what is more pressing", () => {
-  const board = exceptionsFrom({ now: decisionsNow, world: world([decision(1), decision(2), decision(3)]), factory: factory(0, null, { needs: [{ number: 5, title: "Ask" }] }) });
-  assert.deepEqual(board.map((c) => c.id), ["decision-d3", "decision-d2", "needs-5"]);
+  const late = { name: "server", run: "Ask", waitMs: 11 * 60_000 };
+  const board = exceptionsFrom({ now: decisionsNow, world: world([decision(1), decision(2), decision(3)]), factory: factory(0, null, { late }) });
+  assert.deepEqual(board.map((c) => c.id), ["decision-d3", "decision-d2", "queue"]);
 });
 
 // --- Stuck projects -----------------------------------------------------------------------
@@ -167,25 +168,6 @@ test("queue: a machine.dev job queued over 10 minutes raises a card with its wai
   assert.equal(queueRule({ factory: factory(0, null, { late: null }) }), null, "nothing late");
   assert.deepEqual(queueRule({ factory: factory(0, null, { late }) }), { id: "queue", rank: RANK.queue, text: "machine.dev job queued 12 min", why: "server \u00b7 Add a dark mode" });
   assert.equal(queueRule({ factory: { ...factory(0, null, { late }), fresh: false } }), null, "stale figures raise nothing");
-});
-
-test("needs you: a card for each item that needs Chris, in the order given, its title as the why", () => {
-  const now = decisionsNow;
-  const needs = [{ number: 328, title: "The web and iPhone menus now show the same items" }, { number: 301, title: "Pick the goals view" }];
-  assert.deepEqual(needsCards({ factory: factory(0, null, { needs }), now }), [
-    { id: "needs-328", rank: RANK.needs, text: "#328 needs you", why: "The web and iPhone menus now show the same items" },
-    { id: "needs-301", rank: RANK.needs, text: "#301 needs you", why: "Pick the goals view" },
-  ]);
-  assert.deepEqual(needsCards({ factory: factory(0, null, { needs: [] }), now }), [], "nothing needs Chris");
-  assert.deepEqual(needsCards({ factory: factory(0, null, { needs, fresh: false }), now }), [], "sample or stale: nothing");
-  assert.deepEqual(needsCards({ factory: null, now }), []);
-  assert.ok(RANK.decisions < RANK.needs && RANK.needs < RANK.factory, "after the decisions, before the stuck factory");
-});
-
-test("needs you: the cards take their place among the others, at most three on the board", () => {
-  const needs = [1, 2, 3, 4].map((n) => ({ number: n, title: `Ask ${n}` }));
-  const board = exceptionsFrom({ now: decisionsNow, factory: factory(0, null, { needs }) });
-  assert.deepEqual(board.map((c) => c.id), ["needs-1", "needs-2", "needs-3"]);
 });
 
 test("factory: sample, stale or missing figures raise nothing, and the card is not urgent", () => {

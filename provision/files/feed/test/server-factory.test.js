@@ -39,10 +39,10 @@ const github = (gh, extra = {}) => ({ GITHUB_TOKEN: "gh-token", GITHUB_API_URL: 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "factory-flow-"));
 // 24 hourly samples ending an hour before T0, every figure from `values`.
 const seeded = (values) => Array.from({ length: 24 }, (_, i) => ({
-  t: T0 - (24 - i) * H, v: 2, new: 0, building: 0, inReview: 0, needsMe: 0, leadTime: 5 * H, ...values,
+  t: T0 - (24 - i) * H, v: 2, new: 0, building: 0, inReview: 0, leadTime: 5 * H, ...values,
 }));
 
-test("with a GitHub token the feed shows Needs me, Stuck, the queues and the flow table, and raises the stuck card", async () => {
+test("with a GitHub token the feed shows Stuck, the queues, the runners and the flow table, and raises the stuck card", async () => {
   const gh = await startFakeGithub({
     counts: { ...LIVE_COUNTS, [Q.build]: 3 },
     stuckTitle: "Goals migration fails on the live database",
@@ -58,9 +58,9 @@ test("with a GitHub token the feed shows Needs me, Stuck, the queues and the flo
     const s = await state(feed.port);
     assert.deepEqual(s.factory, {
       source: "live", stale: false, ready: true,
-      needsMe: 1, stuck: 3, stuckReason: "Goals migration fails on the live database",
+      stuck: 3, stuckReason: "Goals migration fails on the live database",
       queues: { new: 4, building: 3, inReview: 2 },
-      runners: { machine: { queued: 0, oldestMs: null }, mac: { queued: 0, oldestMs: null }, vps: { queued: 0, oldestMs: null } },
+      runners: { machine: { running: 0, queued: 0, oldestMs: null }, mac: { running: 0, queued: 0, oldestMs: null }, vps: { running: 0, queued: 0, oldestMs: null } },
       over: NONE_OVER,
       warning: "",
       flow: {
@@ -73,7 +73,6 @@ test("with a GitHub token the feed shows Needs me, Stuck, the queues and the flo
       },
     });
     assert.deepEqual(s.exceptions, [
-      { id: "needs-1", rank: RANK.needs, text: "#1 needs you", why: "An issue", urgent: false },
       { id: "factory", rank: RANK.factory, text: "Factory stuck · Goals migration fails on the live database", why: "+2 more stuck", urgent: false },
     ]);
     assert.ok(logs.some((l) => l.includes("github configured")), "the start says GitHub is configured");
@@ -200,7 +199,7 @@ test("a failed GitHub poll keeps the last figures, is logged once, goes stale af
     t += 6 * 60_000;
     s = await state(feed.port);
     assert.equal(s.factory.stale, true, "stale after 15 minutes without a good poll");
-    assert.equal(s.factory.needsMe, 1);
+    assert.equal(s.factory.stuck, 1);
     assert.deepEqual(s.exceptions, [], "stale figures raise no card");
     gh.failWith = null;
     t += 5 * 60_000;
@@ -279,7 +278,7 @@ test("without a GitHub token the factory and the flow are samples, which raise n
     assert.equal(s.factory.source, "sample");
     assert.equal(s.factory.ready, true);
     assert.equal(s.factory.stale, false);
-    assert.ok(s.factory.stuck > 0 && s.factory.needsMe > 0);
+    assert.ok(s.factory.stuck > 0);
     assert.equal(s.factory.flow.ready, true);
     assert.equal(typeof s.factory.flow.week.leadTime, "string");
     assert.deepEqual(s.factory.over, NONE_OVER);
@@ -318,15 +317,15 @@ test("a figure is over its control limit from the 24th hourly sample, and the sa
 
     const saved = JSON.parse(fs.readFileSync(path.join(stateDir, "factory-history.json"), "utf8"));
     assert.equal(saved.length, 24);
-    assert.deepEqual(saved[23], { t: T0 + 23 * H, v: 2, new: 4, building: 8, inReview: 2, needsMe: 1, leadTime: 5 * H });
+    assert.deepEqual(saved[23], { t: T0 + 23 * H, v: 2, new: 4, building: 8, inReview: 2, leadTime: 5 * H });
 
-    gh.counts = { ...LIVE_COUNTS, [Q.build]: 14, [Q.needsPulls]: 2 };
+    gh.counts = { ...LIVE_COUNTS, [Q.build]: 14, [Q.new]: 6 };
     t += 10 * M;
     feed = await startFeed({ env, port: 0, webRoot, stateDir, log: () => {}, now: () => t });
     await feed.flowRead();
     s = await state(feed.port);
-    assert.deepEqual(s.factory.over, { ...NONE_OVER, building: true, needsMe: true }, "the samples were read back at start");
-    assert.equal(s.factory.warning, "Building piling up · 14, usually 8");
+    assert.deepEqual(s.factory.over, { ...NONE_OVER, building: true, new: true }, "the samples were read back at start");
+    assert.equal(s.factory.warning, "Building piling up · 14, usually 8 · New piling up · 6, usually 4");
 
     gh.failWith = 500;
     t += 16 * M;
@@ -345,9 +344,9 @@ test("a figure is over its control limit from the 24th hourly sample, and the sa
 
 test("the warning names up to two stages over their limits, biggest excess first; the 7-day lead time turns red over its own", async () => {
   const stateDir = tempDir();
-  // Every sample the same, so each limit is its usual: new 2, building 1, in review 1, needs me 1,
+  // Every sample the same, so each limit is its usual: new 2, building 1, in review 1,
   // and a 5-hour lead time.
-  fs.writeFileSync(path.join(stateDir, "factory-history.json"), JSON.stringify(seeded({ new: 2, building: 1, inReview: 1, needsMe: 1 })));
+  fs.writeFileSync(path.join(stateDir, "factory-history.json"), JSON.stringify(seeded({ new: 2, building: 1, inReview: 1 })));
   const gh = await startFakeGithub({
     counts: { ...LIVE_COUNTS, [Q.new]: 4, [Q.build]: 6 },
     pulls: [pull("build/1"), pull("build/2"), pull("build/3"), pull("build/4")],
@@ -377,7 +376,7 @@ test("a history file from before the factory's rebuild does not crash the feed: 
   await feed.flowRead();
   try {
     const s = await state(feed.port);
-    assert.deepEqual(s.factory.over, { ...NONE_OVER, inReview: true }, "in review keeps its old samples; new, building and needs me have none yet");
+    assert.deepEqual(s.factory.over, { ...NONE_OVER, inReview: true }, "in review keeps its old samples; new and building have none yet");
     assert.equal(s.factory.warning, "In review piling up · 3, usually 2");
     const saved = JSON.parse(fs.readFileSync(path.join(stateDir, "factory-history.json"), "utf8"));
     assert.equal(saved.length, 25);
