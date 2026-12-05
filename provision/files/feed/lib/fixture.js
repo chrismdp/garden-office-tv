@@ -59,6 +59,9 @@ export function goalsFixture() {
 export function factoryFixture() {
   const MIN = 60_000;
   return {
+    needsMe: 1, needsMeItems: [{ number: 12, title: "Pick the photo book cover" }],
+    held: 1, openIssues: 9, oldestPullMs: 5 * 60 * MIN, sweepAt: null, sweepLate: false,
+    buildsFixes: 2, limits: { starts: 6, machine: 10 },
     stuck: 1, stuckReason: "Fix the photo book export", new: 4, building: 3, inReview: 2,
     queues: { machine: { running: 3, queued: 2, oldestMs: 4 * MIN }, mac: { running: 1, queued: 1, oldestMs: 2 * MIN }, vps: { running: 0, queued: 0, oldestMs: null } },
     late: null,

@@ -12,12 +12,17 @@ const MOST = 1000; // as GitHub: no page past the first 1000 results
 const MERGED = /^is:pr is:merged merged:>=(\d{4}-\d{2}-\d{2})$/;
 const MERGED_RANGE = /^is:pr is:merged merged:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/;
 
-export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [], found = {}, files = {}, timelines = {}, runs = [], lands = [], jobs = {} } = {}) {
+export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [], found = {}, files = {}, timelines = {}, runs = [], lands = [], jobs = {}, asked = [], comments = {}, commits = {}, sweeps = [], factoryFiles = {} } = {}) {
   const fake = {
     counts, stuckTitle, pulls,
     runs, // workflow runs: [{id, status, created_at, head_branch, display_title}]
     lands, // land.yml's runs, newest first
     jobs, // a run's jobs, by its id
+    asked, // open issues and pull requests labelled needs-chris
+    comments, // an issue's or pull request's comments, by its number
+    commits, // a commit's committer date, by its sha
+    sweeps, // sweep.yml's runs, newest first
+    factoryFiles, // the text of a file on main, by its path
 
     files, // a pull request's changed files' names, by its number; none when not given
     timelines, // an issue's timeline events, by its number; none when not given
@@ -79,6 +84,18 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
       const list = fake.runs.filter((r) => (!status || r.status === status) && (!created || r.created_at >= created));
       return send(200, { total_count: list.length, workflow_runs: list.slice(0, 100) });
     }
+    if (url.pathname === "/repos/chrismdp/seeitdone/issues" && url.searchParams.get("labels") === "needs-chris") return send(200, fake.asked);
+    const commentsOf = /^\/repos\/chrismdp\/seeitdone\/issues\/(\d+)\/comments$/.exec(url.pathname);
+    if (commentsOf) {
+      const all = fake.comments[commentsOf[1]] ?? [];
+      const page = Number(url.searchParams.get("page") ?? 1);
+      return send(200, all.slice((page - 1) * 100, page * 100));
+    }
+    const commit = /^\/repos\/chrismdp\/seeitdone\/commits\/(\w+)$/.exec(url.pathname);
+    if (commit) return fake.commits[commit[1]] ? send(200, { sha: commit[1], commit: { committer: { date: fake.commits[commit[1]] } } }) : send(404, { message: "Not Found" });
+    if (url.pathname === "/repos/chrismdp/seeitdone/actions/workflows/sweep.yml/runs") return send(200, { total_count: fake.sweeps.length, workflow_runs: fake.sweeps.slice(0, 1) });
+    const content = /^\/repos\/chrismdp\/seeitdone\/contents\/(.+)$/.exec(url.pathname);
+    if (content) return send(200, { path: content[1], encoding: "base64", content: Buffer.from(fake.factoryFiles[content[1]] ?? "").toString("base64") });
     if (url.pathname === "/repos/chrismdp/seeitdone/actions/workflows/land.yml/runs") return send(200, { total_count: fake.lands.length, workflow_runs: fake.lands });
     const jobsOf = /^\/repos\/chrismdp\/seeitdone\/actions\/runs\/(\d+)\/jobs$/.exec(url.pathname);
     if (jobsOf) return send(200, { total_count: (fake.jobs[jobsOf[1]] ?? []).length, jobs: fake.jobs[jobsOf[1]] ?? [] });
@@ -100,10 +117,14 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
 
 // The searches the factory sends every 2 minutes, with today's live numbers.
 export const Q = {
-  new: "is:issue is:open -label:build -label:later -label:needs-chris repo:chrismdp/seeitdone",
-  build: "is:issue is:open label:build -label:needs-chris repo:chrismdp/seeitdone",
+  open: "is:issue is:open repo:chrismdp/seeitdone",
+  held: "is:issue is:open is:blocked repo:chrismdp/seeitdone",
+  new: "is:issue is:open -label:build -label:later -label:needs-chris -is:blocked repo:chrismdp/seeitdone",
+  build: "is:issue is:open label:build -label:needs-chris -is:blocked repo:chrismdp/seeitdone",
 };
 export const LIVE_COUNTS = {
+  [Q.open]: 11,
+  [Q.held]: 0,
   [Q.new]: 4,
   [Q.build]: 8,
 };
@@ -131,3 +152,6 @@ export const mentionedBy = (number, mergedAt, repo = "chrismdp/seeitdone") => ({
   event: "cross-referenced",
   source: { type: "issue", issue: { number, repository: { full_name: repo }, pull_request: { merged_at: mergedAt } } },
 });
+
+// A comment on an issue or pull request, by `login`, at `at`.
+export const comment = (login, body, at) => ({ user: { login }, body, created_at: at });

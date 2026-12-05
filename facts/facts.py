@@ -248,7 +248,7 @@ def agents_waiting(sessions, now):
 # 2026): the sweep starts them again, and the TV counts their stalls as stuck, so a failed one is not
 # a failed build. CI, deploy and the sweep itself still are.
 FACTORY_REPO = 'seeitdone'
-FACTORY_STEPS = {f'.github/workflows/{name}.yml' for name in ('spec', 'build', 'land', 'trace')}
+FACTORY_STEPS = {f'.github/workflows/{name}.yml' for name in ('spec', 'build', 'land')}
 
 
 def factory_work(r, repo):

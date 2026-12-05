@@ -9,7 +9,7 @@
 import { summarise, goalsFrom } from "./sid.js";
 import { assignSlots, pickShown } from "./slots.js";
 import { leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay } from "./factory.js";
-import { decisionCards, queueRule, loadRule, rankExceptions, aboveRain } from "./exceptions.js";
+import { decisionCards, needsCards, queueRule, loadRule, rankExceptions, aboveRain } from "./exceptions.js";
 import { applyEntities, homeView } from "./home.js";
 import { homeFixture } from "./home-fixture.js";
 import { marketsView } from "./markets.js";
@@ -69,7 +69,7 @@ function demoMarkets(now) {
 // The factory line in both its colours: fewer changes in the last 24 hours than the week's daily
 // average (red), and a lead time faster than the week's (green). Under it the runner queues, with
 // a machine.dev job queued long enough to show red.
-function demoFactory() {
+function demoFactory(now) {
   const today = { leadTimeMs: 6 * H, merged: 3 };
   const week = { leadTimeMs: 9 * H, merged: 147 };
   const year = { leadTimeMs: 11 * H, merged: 6570, days: 365 };
@@ -77,7 +77,9 @@ function demoFactory() {
   return {
     source: "live", stale: false, ready: true,
     warning: "",
-    runners: { machine: { running: 4, queued: 1, oldestMs: 11 * MIN }, mac: { running: 1, queued: 0, oldestMs: null }, vps: { running: 1, queued: 0, oldestMs: null } },
+    buildsFixes: 4, limits: { starts: 6, machine: 10 }, openIssues: 14, oldestPullMs: 13 * H, held: 2,
+    sweepAt: new Date(now.getTime() - 6 * MIN).toISOString(), sweepLate: false,
+    runners: { machine: { running: 7, queued: 1, oldestMs: 11 * MIN }, mac: { running: 1, queued: 0, oldestMs: null }, vps: { running: 1, queued: 0, oldestMs: null } },
     flow: {
       stale: false, ready: true,
       today: shown(today),
@@ -100,12 +102,13 @@ function demoUsage(now) {
   return usageView({ fresh: true, usage }, now);
 }
 
-// The cards: a made-up decision, a late machine.dev job and a busy VPS and Mac, through
+// The cards: a made-up decision, a made-up ask from the build factory, a late machine.dev job and a busy VPS and Mac, through
 // the real rules.
 function demoExceptions(world, now) {
   const projectNames = Object.fromEntries(world.projects.map((p) => [p.id, p.name]));
   const cards = [
     ...decisionCards({ world: { fresh: true, decisions: world.decisions, projectNames }, now }),
+    ...needsCards({ factory: { fresh: true, needs: [{ number: 214, title: "Add a dark mode to the settings page" }] } }),
     queueRule({ factory: { fresh: true, late: { name: "server", run: "Add a dark mode to the settings page", waitMs: 11 * MIN } } }),
     loadRule({ facts: { fresh: true, load: [{ name: "VPS", one: 7.8, five: 6.4, fifteen: 3.2, cores: 4 }, { name: "Mac", one: 14.2, five: 11.5, fifteen: 9.8, cores: 10 }] } }),
   ];
@@ -140,7 +143,7 @@ export function demoSnapshot(now, { photos = [], until = null, airplay = { on: f
     screen: { call: false, evening: null, doneToday: world.tasksDoneToday },
     markets: marketsView({ source: "live", data: demoMarkets(now) }, now),
     goals: { source: "live", stale: false, ready: true, ...goalsFrom(DEMO_GOALS) },
-    factory: demoFactory(),
+    factory: demoFactory(now),
     usage: demoUsage(now),
     photos: photos.map((name) => `/demo-photos/${name}`),
   };

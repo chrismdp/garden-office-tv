@@ -18,7 +18,7 @@ const DAY = 24 * H;
 // call mode.
 export const RANK = {
   leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8, load: 9,
-  news: 10, talk: 11, decisions: 12, queue: 13, factory: 14, stuck: 15, post: 16,
+  news: 10, talk: 11, decisions: 12, needs: 13, queue: 14, factory: 15, stuck: 16, post: 17,
 };
 export const aboveRain = (card) => card.rank < RANK.rain;
 
@@ -296,6 +296,15 @@ export function queueRule({ factory }) {
   return ex("queue", `machine.dev job queued ${Math.floor(late.waitMs / MIN)} min`, why || null);
 }
 
+// --- What needs Chris in the build factory -------------------------------------------------
+// factory.needs: [{number, title}], the issues and pull requests whose newest factory question is
+// newer than his newest answer, the latest updated first. A card for each, "#328 needs you", its
+// title as the why. Live figures only.
+export function needsCards({ factory }) {
+  if (!factory?.fresh || !Array.isArray(factory.needs)) return [];
+  return factory.needs.map((n) => ({ ...ex("needs", `#${n.number} needs you`, n.title || null), id: `needs-${n.number}` }));
+}
+
 // --- The parcel at the door -----------------------------------------------------------------
 // parcel: {at, image} from the package camera's event (Home Assistant), or null. Shown for two
 // hours: Home Assistant does not say when the parcel has been taken in.
@@ -322,7 +331,7 @@ export function rankExceptions(list) {
 }
 
 // input: {now, home, forecast, world, history, facts, parcel, factory, news}. Each rule gives one
-// card or none; the decisions give a card each, two at most.
+// card or none; the decisions and what needs Chris give a card for each, the decisions two at most.
 export function exceptionsFrom(input) {
-  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...decisionCards(input)]);
+  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...decisionCards(input), ...needsCards(input)]);
 }

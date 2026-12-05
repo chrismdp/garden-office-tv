@@ -109,18 +109,18 @@
   #flow.dim .line, #flow.dim .line .avg, #flow.dim .line [data-k] .v { color: var(--quiet); }
   #flow .warning:has(> .v:empty) { display: none; }
   #flow .warning { height: 30px; margin-top: 2px; font-size: 22px; line-height: 30px; color: var(--red); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* The factory's workers, one quiet line under the factory line: the jobs running on
+  /* The factory's workers and its state, two quiet lines under the factory line (app.js): the jobs running on
      machine.dev, the Mac and the VPS, and any waiting with how long the oldest has waited. Too wide, it steps
      down like the usage line. machine.dev's goes
      red past 10 minutes, as machine.dev drops a job at 15. Dimmed with stale or sample figures. */
-  #runners { --fit: 1; font-size: calc(24px * var(--fit)); line-height: 38px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
-  #runners:empty { display: none; }
-  #runners .v { font-size: calc(29px * var(--fit)); font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }
-  #runners .late, #runners .late .v { color: var(--red); }
-  #runners .sep { margin: 0 16px; }
-  #runners.tight .sep { margin: 0 10px; }
-  #runners.dim .v { color: var(--quiet); }
-  #runners.dim .late { color: var(--quiet); }
+  #runners, #factory-state { --fit: 1; font-size: calc(24px * var(--fit)); line-height: 38px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
+  #runners:empty, #factory-state:empty { display: none; }
+  #runners .v, #factory-state .v { font-size: calc(29px * var(--fit)); font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }
+  #runners .late, #factory-state .late, #runners .late .v, #factory-state .late .v { color: var(--red); }
+  #runners .sep, #factory-state .sep { margin: 0 16px; }
+  #runners.tight .sep, #factory-state.tight .sep { margin: 0 10px; }
+  #runners.dim .v, #factory-state.dim .v { color: var(--quiet); }
+  #runners.dim .late, #factory-state.dim .late { color: var(--quiet); }
   /* Claude's and Codex's usage limits, one quiet line under the factory line: the share of each
      one's 5-hour session and of its week used. Amber from 80%; red when full, saying when it opens
      again. Too wide, it steps down like the factory line. It takes no room while there are no figures (no facts file, or a stale one). */
@@ -359,7 +359,8 @@
       <div class="stat" id="flow">
         <div class="line"><span data-w="today" data-k="merged"><span class="v">–</span></span> <span class="avg">/ <span data-w="week" data-k="mergedPerDay"><span class="v">–</span></span> / <span data-w="year" data-k="mergedPerDay"><span class="v">–</span></span></span> <span class="k">changes</span><span class="sep">•</span><span data-w="today" data-k="leadTime"><span class="v">–</span></span> <span class="avg">/ <span data-w="week" data-k="leadTime"><span class="v">–</span></span> / <span data-w="year" data-k="leadTime"><span class="v">–</span></span></span> <span class="k">lead time</span></div>
         <div class="warning"><span class="v"></span></div>
-        <div id="runners" aria-label="Factory runner queues"></div>
+        <div id="runners" aria-label="Factory workers"></div>
+        <div id="factory-state" aria-label="Factory state"></div>
         <div id="usage" aria-label="Claude and Codex usage"></div>
       </div>
       <div class="stat" id="markets">

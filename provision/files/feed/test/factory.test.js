@@ -12,7 +12,7 @@ import {
   factoryLimits, factoryOver, factoryWarning, FIGURES, STAGES, RUNNERS,
 } from "../lib/factory.js";
 import { factoryFixture, flowFixture, yearFixture } from "../lib/fixture.js";
-import { startFakeGithub, LIVE_COUNTS, Q, pull, run, job, found, closedIssue, mergedPull, mentionedBy } from "./fake-github.js";
+import { startFakeGithub, LIVE_COUNTS, Q, pull, run, job, comment, found, closedIssue, mergedPull, mentionedBy } from "./fake-github.js";
 
 const TOKEN = "github-test-token";
 const H = 60 * 60_000;
@@ -31,14 +31,14 @@ const MACHINE = ["machine/cpu=8/tenancy=spot"];
 const MAC = ["self-hosted", "macOS"];
 const VPS = ["self-hosted", "Linux", "vps-build"];
 
-test("fetchFactory sends the two searches, the pull requests, the runs and the jobs of active runs, with GitHub's headers and the token", async () => {
+test("fetchFactory sends the four searches, the pull requests, what is labelled needs-chris, the runs, the jobs of active runs, the last sweep and the factory's limits, with GitHub's headers and the token", async () => {
   const active = run(NOW, 5, { status: "in_progress" });
   const gh = await startFakeGithub({ counts: LIVE_COUNTS, pulls: [pull("build/issue-3-part-1")], runs: [active], jobs: { [active.id]: [] } });
   try {
     await fetchFactory(gh.url, TOKEN, fetch, NOW);
     const searches = gh.requests.filter((r) => r.path === "/search/issues");
     assert.deepEqual(searches.map((r) => r.params.q).sort(), Object.values(Q).sort());
-    assert.ok(!searches.some((r) => /assignee|review-requested|mentions|label:stuck|label:working|is:open label:needs-chris/.test(r.params.q)), "what waits on Chris comes from See It Done, not GitHub");
+    assert.ok(!searches.some((r) => /assignee|review-requested|mentions|label:stuck|label:working/.test(r.params.q)), "no review requests, assignees, mentions or old labels");
     for (const r of searches) {
       const build = r.params.q === Q.build;
       assert.deepEqual(r.params, { q: r.params.q, per_page: build ? "100" : "1", ...(build ? { sort: "created", order: "asc" } : {}) }, r.params.q);
@@ -52,7 +52,11 @@ test("fetchFactory sends the two searches, the pull requests, the runs and the j
     ]);
     assert.deepEqual(at("/repos/chrismdp/seeitdone/actions/workflows/land.yml/runs"), [{ per_page: "100" }]);
     assert.deepEqual(at(`/repos/chrismdp/seeitdone/actions/runs/${active.id}/jobs`), [{ per_page: "100" }]);
-    assert.equal(gh.requests.length, 8, "nothing else is asked");
+    assert.deepEqual(at("/repos/chrismdp/seeitdone/issues"), [{ state: "open", labels: "needs-chris", per_page: "100" }]);
+    assert.deepEqual(at("/repos/chrismdp/seeitdone/actions/workflows/sweep.yml/runs"), [{ per_page: "1" }]);
+    assert.equal(at("/repos/chrismdp/seeitdone/contents/.github/factory/sweep.sh").length, 1);
+    assert.equal(at("/repos/chrismdp/seeitdone/contents/.github/factory/factory.awml.yaml").length, 1);
+    assert.equal(gh.requests.length, 14, "nothing else is asked");
     gh.requests.forEach(sentHeaders);
   } finally {
     await gh.close();
@@ -180,6 +184,62 @@ test("fetchFactory: nothing late while machine.dev's jobs have waited 10 minutes
   }
 });
 
+test("fetchFactory: Chris is needed where the newest factory question is newer than his newest answer, a drawing until his yes follows the newest commit", async () => {
+  const q = (at, mark = "") => comment("github-actions[bot]", `<!-- factory-question -->${mark}\nA question`, at);
+  const item = (number, updated) => ({ number, title: `Item ${number}`, updated_at: `2026-12-05T0${updated}:00:00Z` });
+  const gh = await startFakeGithub({
+    counts: { ...LIVE_COUNTS, [Q.build]: 0 },
+    asked: [item(1, 1), item(2, 2), item(3, 3), item(4, 4), item(5, 5), item(6, 6), item(7, 7), item(8, 8)],
+    pulls: [pull("build/issue-6", { number: 6, head: { ref: "build/issue-6", sha: "aaa" } }), pull("build/issue-7", { number: 7, head: { ref: "build/issue-7", sha: "bbb" } })],
+    commits: { aaa: "2026-12-05T08:00:00Z", bbb: "2026-12-05T09:30:00Z" },
+    comments: {
+      1: [q("2026-12-05T08:00:00Z")], // asked, never answered: needs him
+      2: [q("2026-12-05T08:00:00Z"), comment("chrismdp", "Do it", "2026-12-05T08:10:00Z")], // he answered on GitHub
+      3: [q("2026-12-05T08:00:00Z"), comment("chrismdp-factory[bot]", "<!-- chris-answer -->\nChris answered: yes", "2026-12-05T08:10:00Z")], // the app passed his answer on
+      4: [comment("chrismdp", "Old answer", "2026-12-05T07:00:00Z"), q("2026-12-05T08:00:00Z")], // asked again since: needs him
+      5: [q("2026-12-05T08:00:00Z"), comment("someone", "<!-- chris-answer -->\nyes", "2026-12-05T08:10:00Z"), comment("someone", "<!-- factory-question -->", "2026-12-05T08:20:00Z")], // others count for nothing: still needs him
+      6: [q("2026-12-05T07:00:00Z", "<!-- drawing -->"), comment("chrismdp-factory[bot]", "<!-- chris-answer -->\nChris answered in See It Done: Yes, the drawing is right.", "2026-12-05T08:30:00Z")], // yes after the newest commit
+      7: [q("2026-12-05T07:00:00Z", "<!-- drawing -->"), comment("chrismdp-factory[bot]", "<!-- chris-answer -->\nChris answered in See It Done: Yes, the drawing is right.", "2026-12-05T08:30:00Z")], // a commit since the yes: needs him
+      8: [comment("chrismdp", "Labelled, never asked", "2026-12-05T08:00:00Z")], // no question: not counted
+    },
+  });
+  try {
+    const f = await fetchFactory(gh.url, TOKEN, fetch, NOW);
+    assert.equal(f.needsMe, 4, "1, 4, 5 and 7");
+    assert.deepEqual(f.needsMeItems.map((i) => i.number), [7, 5, 4], "the latest updated first, three at most");
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchFactory: what is held behind another issue, the open issues, the oldest open pull request's age, the last sweep, the builds and fixes running and the factory's limits", async () => {
+  const build = run(NOW, 5, { status: "in_progress", path: ".github/workflows/build.yml" });
+  const land = run(NOW, 3, { status: "queued", path: ".github/workflows/land.yml" });
+  const ci = run(NOW, 3, { status: "in_progress", path: ".github/workflows/ci.yml" });
+  const at = (minutes) => new Date(NOW.getTime() - minutes * MIN).toISOString();
+  const gh = await startFakeGithub({
+    counts: { ...LIVE_COUNTS, [Q.build]: 0, [Q.held]: 2, [Q.open]: 14 },
+    pulls: [pull("build/issue-1", { created_at: at(90) }), pull("chris/tidy", { created_at: at(30) })],
+    runs: [build, land, ci], jobs: {},
+    sweeps: [{ created_at: at(21), status: "completed" }],
+    factoryFiles: { ".github/factory/sweep.sh": "MAX_STARTS=${MAX_STARTS:-6}\n", ".github/factory/factory.awml.yaml": "At most 6 builds or fixes at once: machine.dev runs 10 jobs" },
+  });
+  try {
+    const f = await fetchFactory(gh.url, TOKEN, fetch, NOW);
+    assert.deepEqual([f.held, f.openIssues, f.oldestPullMs, f.sweepAt, f.sweepLate, f.buildsFixes, f.limits],
+      [2, 14, 90 * MIN, at(21), true, 2, { starts: 6, machine: 10 }]);
+    gh.sweeps = [{ created_at: at(19), status: "completed" }];
+    assert.equal((await fetchFactory(gh.url, TOKEN, fetch, NOW)).sweepLate, false, "a sweep in the last 20 minutes");
+    gh.sweeps = [];
+    gh.pulls = [];
+    gh.factoryFiles = {};
+    const quiet = await fetchFactory(gh.url, TOKEN, fetch, NOW);
+    assert.deepEqual([quiet.sweepLate, quiet.oldestPullMs, quiet.limits], [false, null, { starts: null, machine: null }], "no pull request open: never late");
+  } finally {
+    await gh.close();
+  }
+});
+
 test("fetchFactory fails on an HTTP error or a rate limit, naming the status and never the token", async () => {
   const gh = await startFakeGithub({ counts: LIVE_COUNTS });
   try {
@@ -199,9 +259,10 @@ test("fetchFactory fails on an HTTP error or a rate limit, naming the status and
 test("fetchFactory fails when GitHub cannot be reached or answers without a count or a list", async () => {
   await assert.rejects(fetchFactory("http://127.0.0.1:9", TOKEN), /GitHub/);
   const answer = (body) => async (url) => ({ ok: true, status: 200, json: async () => body(String(url)) });
-  const noCount = answer((url) => (url.includes("/pulls") ? [] : url.includes("/actions/") ? { workflow_runs: [] } : { items: [] }));
+  const other = (url) => (url.includes("/pulls") || url.includes("seeitdone/issues?") ? [] : url.includes("/contents/") ? {} : null);
+  const noCount = answer((url) => other(url) ?? (url.includes("/actions/") ? { workflow_runs: [] } : { items: [] }));
   await assert.rejects(fetchFactory("https://api.github.test", TOKEN, noCount), /no total_count/);
-  const noRuns = answer((url) => (url.includes("/pulls") ? [] : url.includes("/actions/") ? {} : { total_count: 0, items: [] }));
+  const noRuns = answer((url) => other(url) ?? (url.includes("/actions/") ? {} : { total_count: 0, items: [] }));
   await assert.rejects(fetchFactory("https://api.github.test", TOKEN, noRuns), /workflow runs has no list/);
 });
 

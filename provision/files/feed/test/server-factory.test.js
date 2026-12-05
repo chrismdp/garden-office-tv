@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { startFeed } from "../server.js";
 import { FIGURES } from "../lib/factory.js";
 import { RANK } from "../lib/exceptions.js";
-import { startFakeGithub, LIVE_COUNTS, Q, pull, closedIssue, mergedPull, mentionedBy } from "./fake-github.js";
+import { startFakeGithub, LIVE_COUNTS, Q, pull, comment, closedIssue, mergedPull, mentionedBy } from "./fake-github.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "../../web");
@@ -42,9 +42,13 @@ const seeded = (values) => Array.from({ length: 24 }, (_, i) => ({
   t: T0 - (24 - i) * H, v: 2, new: 0, building: 0, inReview: 0, leadTime: 5 * H, ...values,
 }));
 
-test("with a GitHub token the feed shows Stuck, the queues, the runners and the flow table, and raises the stuck card", async () => {
+test("with a GitHub token the feed shows what needs Chris, Stuck, the queues, the runners, the factory's state and the flow table, and raises their cards", async () => {
   const gh = await startFakeGithub({
-    counts: { ...LIVE_COUNTS, [Q.build]: 3 },
+    counts: { ...LIVE_COUNTS, [Q.build]: 3, [Q.held]: 2 },
+    asked: [{ number: 7, title: "Pick a colour", updated_at: "2026-12-01T09:00:00Z" }],
+    comments: { 7: [comment("chrismdp", "Blue", "2026-12-01T08:00:00Z"), comment("github-actions[bot]", "<!-- factory-question -->\nWhich colour?", "2026-12-01T09:00:00Z")] },
+    sweeps: [{ created_at: "2026-12-01T09:30:00Z", status: "completed" }],
+    factoryFiles: { ".github/factory/sweep.sh": "set -e\nMAX_STARTS=${MAX_STARTS:-6}\n", ".github/factory/factory.awml.yaml": 'label: "At most 6 builds or fixes at once: machine.dev runs 10 jobs"' },
     stuckTitle: "Goals migration fails on the live database",
     pulls: [pull("build/233-goals"), pull("build/240-queues"), pull("tidy-readme")],
     closed: [closedIssue("2026-12-01T09:00:00Z", 5), closedIssue("2026-11-28T09:00:00Z", 55)],
@@ -58,7 +62,9 @@ test("with a GitHub token the feed shows Stuck, the queues, the runners and the 
     const s = await state(feed.port);
     assert.deepEqual(s.factory, {
       source: "live", stale: false, ready: true,
-      stuck: 3, stuckReason: "Goals migration fails on the live database",
+      needsMe: 1, stuck: 3, stuckReason: "Goals migration fails on the live database",
+      held: 2, openIssues: 11, oldestPullMs: T0 - Date.parse("2026-06-01T00:00:00Z"), sweepAt: "2026-12-01T09:30:00Z",
+      sweepLate: true, buildsFixes: 0, limits: { starts: 6, machine: 10 },
       queues: { new: 4, building: 3, inReview: 2 },
       runners: { machine: { running: 0, queued: 0, oldestMs: null }, mac: { running: 0, queued: 0, oldestMs: null }, vps: { running: 0, queued: 0, oldestMs: null } },
       over: NONE_OVER,
@@ -73,6 +79,7 @@ test("with a GitHub token the feed shows Stuck, the queues, the runners and the 
       },
     });
     assert.deepEqual(s.exceptions, [
+      { id: "needs-7", rank: RANK.needs, text: "#7 needs you", why: "Pick a colour", urgent: false },
       { id: "factory", rank: RANK.factory, text: "Factory stuck · Goals migration fails on the live database", why: "+2 more stuck", urgent: false },
     ]);
     assert.ok(logs.some((l) => l.includes("github configured")), "the start says GitHub is configured");

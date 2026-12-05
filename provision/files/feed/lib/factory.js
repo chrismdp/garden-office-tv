@@ -1,6 +1,8 @@
 // The See It Done build factory, read straight from GitHub (chrismdp/seeitdone), as rebuilt on
-// 5 December 2026 (its FACTORY.md). Every minute: what waits on Chris, what is stuck, the three
-// stages an issue moves through, and the queue on each kind of runner. Every 15 minutes: the
+// 5 December 2026 (its FACTORY.md and .github/factory/factory.awml.yaml). Every 2 minutes: what
+// waits on Chris, what is stuck, the three stages an issue moves through, what is held behind
+// another issue, the open issues and the oldest open pull request, the last sweep, and the jobs
+// running and queued on each kind of runner with the factory's own limits. Every 15 minutes: the
 // flow, how long an issue takes from opened to done and how many pull requests merged, over the
 // last 24 hours and the last 7 days. Once a day: the same over the last 365 days.
 // Read-only, with a fine-grained token that can see that one repository (issues, pull requests
@@ -10,15 +12,38 @@ import fs from "node:fs";
 export const GITHUB_API = "https://api.github.com";
 const REPO = "chrismdp/seeitdone";
 
-// The label on an issue or pull request waiting on Chris: neither new, building nor stuck.
+// The label the factory puts on an issue or pull request when it asks Chris. It waits on him while
+// the newest question there is newer than his newest answer (below); either way it is neither new,
+// building nor stuck.
 const NEEDS_LABEL = "needs-chris";
+// What needs Chris is also listed, the latest updated first, as many as the board has cards.
+const NEEDS_SHOWN = 3;
+// As the factory's sweep.sh and land.yml read them: only the factory's own accounts ask, and an
+// answer is Chris's own comment or the app passing his on. A drawing question waits until a "Yes,
+// the drawing is right" comes after the pull request's newest commit.
+const FACTORY_ACCOUNTS = new Set(["github-actions[bot]", "chrismdp-factory[bot]"]);
+const isQuestion = (c) => FACTORY_ACCOUNTS.has(c?.user?.login) && String(c?.body ?? "").startsWith("<!-- factory-question -->");
+const isAnswer = (c) => c?.user?.login === "chrismdp" || (c?.user?.login === "chrismdp-factory[bot]" && String(c?.body ?? "").startsWith("<!-- chris-answer -->"));
+const DRAWING_YES = "Yes, the drawing is right";
+// Held on purpose: an open issue blocked by another (GitHub's "blocked by" link). The spec check
+// leaves it until what blocks it closes, so it is neither new, building nor stuck.
+const NOT_HELD = "-is:blocked";
 // The stages an issue moves through, in order, as the screen names them: new (waiting for the
 // spec check), building (labelled build, no pull request open for it yet) and in review (an open
 // pull request on a build/ branch, until it merges).
 export const STAGES = ["new", "building", "inReview"];
 const STAGE_NAMES = { new: "New", building: "Building", inReview: "In review" };
-const NEW_SEARCH = `is:issue is:open -label:build -label:later -label:${NEEDS_LABEL}`;
-const BUILD_SEARCH = `is:issue is:open label:build -label:${NEEDS_LABEL}`;
+const NEW_SEARCH = `is:issue is:open -label:build -label:later -label:${NEEDS_LABEL} ${NOT_HELD}`;
+const BUILD_SEARCH = `is:issue is:open label:build -label:${NEEDS_LABEL} ${NOT_HELD}`;
+const OPEN_SEARCH = "is:issue is:open";
+const HELD_SEARCH = "is:issue is:open is:blocked";
+// The sweep runs every 15 minutes: none for 20 while a pull request is open is late.
+const SWEEP_LATE_MS = 20 * 60_000;
+// The factory's own limits, read from main so the screen follows when they change: how many builds
+// and fixes the sweep lets run at once (MAX_STARTS in sweep.sh) and how many jobs machine.dev runs
+// (the drawing's note on it).
+const STARTS_LIMIT = /^MAX_STARTS=\$\{MAX_STARTS:-(\d+)\}/m;
+const MACHINE_LIMIT = /machine\.dev runs (\d+) jobs/;
 // Search cannot match a branch prefix, so the open pull requests are read and filtered here.
 const BUILD_BRANCH = "build/";
 const branchIssue = (ref) => /^build\/issue-(\d+)(?:-|$)/.exec(String(ref ?? ""))?.[1];
@@ -27,8 +52,8 @@ const branchIssue = (ref) => /^build\/issue-(\d+)(?:-|$)/.exec(String(ref ?? "")
 // restarts stalled work every 15 minutes, so 30 minutes is two sweeps that did not.
 const QUIET_MS = 30 * 60_000;
 const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
-// Which issue a run is about: its branch (build/issue-N-part-K), or its name ("Build of issue N",
-// "Spec check of issue N", "Land or fix build/issue-N-part-K").
+// Which issue a run is about: its branch (build/issue-N), or its name ("Build of issue N",
+// "Spec check of issue N", "Land or fix build/issue-N").
 const runIssue = (r) => branchIssue(r?.head_branch) ?? /\bissue[ -](\d+)\b/i.exec(String(r?.display_title ?? ""))?.[1];
 const landBranch = (r) => /^Land or fix (\S+)/.exec(String(r?.display_title ?? ""))?.[1] ?? r?.head_branch;
 // The runners whose running and queued jobs the screen shows, by a job's runs-on labels. machine.dev drops a job
@@ -70,10 +95,12 @@ async function search(base, token, fetchImpl, query, { all = false } = {}) {
   return body;
 }
 
-// {stuck, stuckReason, new, building, inReview, queues, late}: the requests run together, and any
-// one failing fails the lot, so the figures always come from one moment.
-// queues: {machine, mac, vps}, each {running, queued, oldestMs}, and late: the machine.dev job queued
-// longest when over 10 minutes, {name, run, waitMs}, or null.
+// {needsMe, needsMeItems, stuck, stuckReason, new, building, inReview, held, openIssues,
+// oldestPullMs, sweepAt, sweepLate, buildsFixes, limits, queues, late}: the requests run together,
+// and any one failing fails the lot, so the figures always come from one moment.
+// buildsFixes: the build.yml and land.yml runs queued or running, as the sweep counts them against
+// limits.starts. queues: {machine, mac, vps}, each {running, queued, oldestMs}, and late: the
+// machine.dev job queued longest when over 10 minutes, {name, run, waitMs}, or null.
 export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new Date()) {
   const base = baseUrl.replace(/\/+$/, "");
   const t = now.getTime();
@@ -85,10 +112,28 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
   };
   const runs = (params) => list(`actions/runs?per_page=100&${params}`, "workflow runs", "workflow_runs");
   const since = new Date(t - QUIET_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const [fresh, toBuild, pulls, recent, queuedRuns, runningRuns, lands] = await Promise.all([
+  const file = async (path) => {
+    const body = await getJson(`${base}/repos/${REPO}/contents/${path}`, "factory file", token, fetchImpl);
+    return typeof body?.content === "string" ? Buffer.from(body.content, "base64").toString("utf8") : "";
+  };
+  const comments = async (number) => {
+    const all = [];
+    for (let page = 1; ; page++) {
+      const got = await list(`issues/${number}/comments?per_page=100&page=${page}`, "comments");
+      all.push(...got);
+      if (got.length < 100) return all;
+    }
+  };
+  const [fresh, toBuild, openIssues, held, pulls, asked, sweeps, sweepFile, drawingFile, recent, queuedRuns, runningRuns, lands] = await Promise.all([
     search(base, token, fetchImpl, NEW_SEARCH),
     search(base, token, fetchImpl, BUILD_SEARCH, { all: true }),
+    search(base, token, fetchImpl, OPEN_SEARCH),
+    search(base, token, fetchImpl, HELD_SEARCH),
     list("pulls?state=open&per_page=100", "pull requests"),
+    list(`issues?state=open&labels=${NEEDS_LABEL}&per_page=100`, "issues"),
+    list("actions/workflows/sweep.yml/runs?per_page=1", "workflow runs", "workflow_runs"),
+    file(".github/factory/sweep.sh"),
+    file(".github/factory/factory.awml.yaml"),
     runs(`created=${encodeURIComponent(`>=${since}`)}`),
     runs("status=queued"),
     runs("status=in_progress"),
@@ -97,6 +142,24 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
   const active = [...new Map([...queuedRuns, ...runningRuns].map((r) => [r.id, r])).values()].slice(0, MOST_RUNS);
   const jobs = (await Promise.all(active.map((r) => list(`actions/runs/${r.id}/jobs?per_page=100`, "jobs", "jobs")
     .then((js) => js.map((j) => ({ ...j, run: String(r.display_title ?? r.name ?? "") })))))).flat();
+
+  // What waits on Chris: each labelled item whose newest question is newer than his newest answer;
+  // a drawing question until his yes comes after the newest commit.
+  const waiting = await Promise.all(asked.map(async (item) => {
+    const said = await comments(item.number);
+    const question = said.filter(isQuestion).at(-1);
+    if (!question) return null;
+    const answers = said.filter(isAnswer);
+    if (String(question.body).includes("<!-- drawing -->")) {
+      const pull = pulls.find((p) => p.number === item.number);
+      const commit = pull ? await getJson(`${base}/repos/${REPO}/commits/${pull.head.sha}`, "commit", token, fetchImpl) : null;
+      const committed = String(commit?.commit?.committer?.date ?? "");
+      return answers.some((a) => String(a.body).includes(DRAWING_YES) && String(a.created_at) > committed) ? null : item;
+    }
+    const answered = answers.at(-1);
+    return answered && String(answered.created_at) > String(question.created_at) ? null : item;
+  }));
+  const needs = waiting.filter(Boolean).sort((a, b) => String(b?.updated_at ?? "").localeCompare(String(a?.updated_at ?? "")));
 
   const buildPulls = pulls.filter((p) => String(p?.head?.ref ?? "").startsWith(BUILD_BRANCH));
   const labelled = (x) => (x?.labels ?? []).some((l) => (l?.name ?? l) === NEEDS_LABEL);
@@ -128,7 +191,19 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
     if (k === "machine" && wait > LATE_MS && !(late && late.waitMs >= wait)) late = { name: String(j.name ?? ""), run: j.run, waitMs: wait };
   }
 
+  const oldestPull = Math.min(...pulls.map((p) => Date.parse(p?.created_at)).filter(Number.isFinite));
+  const sweepAt = sweeps[0]?.created_at ?? null;
+  const limit = (re, text) => (re.exec(text) ? Number(re.exec(text)[1]) : null);
   return {
+    needsMe: needs.length,
+    needsMeItems: needs.slice(0, NEEDS_SHOWN).map((i) => ({ number: i.number, title: String(i.title ?? "") })),
+    held: held.total_count,
+    openIssues: openIssues.total_count,
+    oldestPullMs: Number.isFinite(oldestPull) ? t - oldestPull : null,
+    sweepAt,
+    sweepLate: pulls.length > 0 && !(Date.parse(sweepAt) > t - SWEEP_LATE_MS),
+    buildsFixes: active.filter((r) => /\/(build|land)\.yml$/.test(String(r?.path ?? ""))).length,
+    limits: { starts: limit(STARTS_LIMIT, sweepFile), machine: limit(MACHINE_LIMIT, drawingFile) },
     stuck: stuck.length,
     stuckReason: stuck.length ? String(stuck[0].title ?? "") || null : null,
     new: fresh.total_count,

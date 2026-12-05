@@ -147,6 +147,7 @@ function renderOffice(home) {
 function renderFactory(f) {
   renderFlow(f);
   renderRunners(f);
+  renderFactoryState(f);
   fitFactoryLines();
 }
 
@@ -203,37 +204,61 @@ function fitWarning() {
 }
 document.fonts.ready.then(fitWarning);
 
-// --- The factory's workers: "Running machine.dev 4 (1 queued · 11 m) • Mac 1 • VPS 1" ----------
-// The jobs running on each runner, and any waiting with how long the oldest has waited;
-// machine.dev's in red when one has waited past 10 minutes, since machine.dev drops a job queued
-// 15. No figures, no line. Too wide for the column, it steps down like the usage line.
+// --- The factory's workers: "Running machine.dev 7/10 · 1 queued 11 m • Mac 1 • VPS 1" ----
+// The jobs running on each runner, machine.dev's out of the jobs it runs at once, and any waiting
+// with how long the oldest has waited; machine.dev's in red when one has waited past 10 minutes,
+// since machine.dev drops a job queued 15. No figures, no line.
 const RUNNER_NAMES = [["machine", "machine.dev"], ["mac", "Mac"], ["vps", "VPS"]];
 const RUNNER_LATE_MS = 10 * 60_000;
 function renderRunners(f) {
-  const el = $("runners");
   const r = f?.runners;
-  el.classList.toggle("dim", f?.source === "sample" || Boolean(f?.stale));
   const html = !r ? "" : "Running " + RUNNER_NAMES.map(([k, name]) => {
     const q = r[k] ?? {};
-    const waiting = q.queued > 0 ? ` (${q.queued} queued${Number.isFinite(q.oldestMs) ? ` · ${Math.floor(q.oldestMs / 60_000)} m` : ""})` : "";
+    const of = k === "machine" && Number.isFinite(f.limits?.machine) ? `/${f.limits.machine}` : "";
+    const waiting = q.queued > 0 ? ` · ${q.queued} queued${Number.isFinite(q.oldestMs) ? ` ${Math.floor(q.oldestMs / 60_000)} m` : ""}` : "";
     const late = k === "machine" && q.queued > 0 && q.oldestMs > RUNNER_LATE_MS;
-    return `<span class="${late ? "late" : ""}">${name} <span class="v">${q.running ?? 0}</span>${waiting}</span>`;
+    return `<span class="${late ? "late" : ""}">${name} <span class="v">${q.running ?? 0}</span>${of}${waiting}</span>`;
   }).join('<span class="sep">•</span>');
+  setFitted($("runners"), html, f);
+}
+
+// --- The factory's state: "Builds 2/6 • 11 issues · oldest PR 13 h • 1 held • Sweep 11:19" -----
+// Builds and fixes queued or running against the sweep's limit on them; the open issues and the oldest
+// open pull request's age; the issues held behind another on purpose; when the sweep last ran, in
+// red when it has not run for 20 minutes while a pull request is open. No figures, no line.
+const age = (ms) => {
+  const m = Math.floor(ms / 60_000);
+  return m < 60 ? `${m} m` : m < 48 * 60 ? `${Math.floor(m / 60)} h` : `${(m / 1440).toFixed(1)} d`;
+};
+function renderFactoryState(f) {
+  const v = (x) => `<span class="v">${x}</span>`;
+  const parts = [];
+  if (Number.isInteger(f?.buildsFixes)) parts.push(`Builds ${v(f.buildsFixes)}${Number.isFinite(f.limits?.starts) ? `/${f.limits.starts}` : ""}`);
+  if (Number.isInteger(f?.openIssues)) parts.push(`${v(f.openIssues)} issues${Number.isFinite(f.oldestPullMs) ? ` · oldest PR ${v(age(f.oldestPullMs))}` : ""}`);
+  if (Number.isInteger(f?.held)) parts.push(`${v(f.held)} held`);
+  if (f?.sweepAt) parts.push(`<span class="${f.sweepLate ? "late" : ""}">Sweep ${v(clockText(new Date(f.sweepAt)))}</span>`);
+  setFitted($("factory-state"), parts.join('<span class="sep">•</span>'), f);
+}
+
+// A quiet line under the factory line: drawn only when it changes, dimmed with sample or stale
+// figures, and too wide for the column it steps down like the usage line: a narrower gap, then a
+// smaller type.
+function setFitted(el, html, f) {
+  el.classList.toggle("dim", f?.source === "sample" || Boolean(f?.stale));
   if (el.dataset.html === html) return;
   el.dataset.html = html;
   el.innerHTML = html;
-  fitRunners();
+  fitLine(el);
 }
-function fitRunners() {
-  const el = $("runners");
+function fitLine(el) {
   el.classList.remove("tight");
   el.style.removeProperty("--fit");
   const over = () => el.scrollWidth > el.clientWidth;
   if (!el.clientWidth || !over()) return;
   el.classList.add("tight");
-  for (let fit = 0.99; over() && fit >= 0.8 - 0.001; fit -= 0.01) el.style.setProperty("--fit", fit.toFixed(2));
+  for (let fit = 0.99; over() && fit >= 0.7 - 0.001; fit -= 0.01) el.style.setProperty("--fit", fit.toFixed(2));
 }
-document.fonts.ready.then(fitRunners);
+document.fonts.ready.then(() => { fitLine($("runners")); fitLine($("factory-state")); });
 
 // --- Claude's and Codex's usage: one line under the factory line --------------------------
 // "Claude 46% · week 83% • Codex week 38%": each tool's 5-hour session, then its week, a window
