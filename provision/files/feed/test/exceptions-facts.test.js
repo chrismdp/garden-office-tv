@@ -132,13 +132,15 @@ test("build failed: the newest failure, with when", () => {
   const now = new Date("2026-11-30T15:00:00Z");
   const builds = (...list) => facts({ buildsFailed: list.map(([repo, what, when]) => ({ repo, what, at: at(when) })) });
   const b = buildRule({ facts: builds(["seeitdone", "Deploy", "2026-11-30T14:32:00Z"]), now });
-  assert.deepEqual([b.id, b.rank, b.text, b.why], ["build", RANK.build, "Deploy failed · seeitdone", "At 14:32"]);
+  assert.deepEqual([b.id, b.rank, b.text, b.why], ["build", RANK.build, "See It Done · Deploy failed", "At 14:32"]);
   assert.equal(buildRule({ facts: builds(["seeitdone", "Deploy", "2026-11-29T18:05:00Z"]), now }).why, "Yesterday 18:05");
   assert.equal(buildRule({ facts: builds(["seeitdone", "Deploy", "2026-11-28T16:00:00Z"]), now }).why, "Saturday 16:00");
   const two = buildRule({ facts: builds(["blog", "CI", "2026-11-30T09:00:00Z"], ["seeitdone", "Deploy", "2026-11-30T14:32:00Z"]), now });
-  assert.deepEqual([two.text, two.why], ["Deploy failed · seeitdone", "At 14:32 · 1 more"]);
+  assert.deepEqual([two.text, two.why], ["See It Done · Deploy failed", "At 14:32 · 1 more"]);
   assert.equal(buildRule({ facts: builds(["seeitdone", "Deploy", "2026-11-28T14:59:00Z"]), now }), null, "older than 48 hours");
   assert.equal(buildRule({ facts: builds(["blog", null, "2026-11-30T09:00:00Z"]), now }).text, "Build failed · blog");
+  assert.equal(buildRule({ facts: builds(["awml-registry", "CI", "2026-11-30T09:00:00Z"]), now }).text, "AWML · CI failed · awml-registry", "an AWML factory's, named");
+  assert.equal(buildRule({ facts: builds(["awml", "CI", "2026-11-30T09:00:00Z"]), now }).text, "AWML · CI failed");
 });
 
 // --- A post taking off --------------------------------------------------------------------

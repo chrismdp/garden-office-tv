@@ -93,8 +93,8 @@ test("demo mode shows only made-up data and stock photos, refuses the live pictu
     assert.equal(demo.spotify, null, "nor what Chris is listening to");
     assert.deepEqual(demo.exceptions, [
       { id: "load", rank: RANK.load, text: "VPS and Mac busy", why: "VPS 7.8 / 6.4 / 3.2 · Mac 14.2 / 11.5 / 9.8", urgent: false },
-      { id: "decision-d-d1", rank: RANK.decisions, text: "Which venue for the workshop?", why: "Spring Workshop", urgent: false },
-      { id: "needs-214", rank: RANK.needs, text: "#214 needs you", why: "Add a dark mode to the settings page", urgent: false },
+      { id: "decision-d-d1", rank: RANK.decisions, text: "AWML needs your answer on #58: Keep the old step names?", why: "AWML: build", urgent: false },
+      { id: "needs-214", rank: RANK.needs, text: "See It Done #214 needs you", why: "Add a dark mode to the settings page", urgent: false },
     ], "busy machines, a made-up decision and a made-up ask");
     assert.deepEqual(demo.factory.flow, {
       stale: false, ready: true,

@@ -79,8 +79,8 @@ test("with a GitHub token the feed shows what needs Chris, Stuck, the queues, th
       },
     });
     assert.deepEqual(s.exceptions, [
-      { id: "needs-7", rank: RANK.needs, text: "#7 needs you", why: "Pick a colour", urgent: false },
-      { id: "factory", rank: RANK.factory, text: "Factory stuck · Goals migration fails on the live database", why: "+2 more stuck", urgent: false },
+      { id: "needs-7", rank: RANK.needs, text: "See It Done #7 needs you", why: "Pick a colour", urgent: false },
+      { id: "factory", rank: RANK.factory, text: "See It Done stuck · Goals migration fails on the live database", why: "+2 more stuck", urgent: false },
     ]);
     assert.ok(logs.some((l) => l.includes("github configured")), "the start says GitHub is configured");
   } finally {

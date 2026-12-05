@@ -102,6 +102,14 @@ test("decisions: a card for each waiting decision, its question, oldest first, t
   assert.deepEqual(decisionCards({ world: world([]), now: decisionsNow }), [], "none waiting: no card");
 });
 
+test("decisions: a factory's question names its factory from its project's name, so See It Done's and AWML's are told apart", () => {
+  const ask = (question, project) => decisionCards({ world: world([decision(1, question, "p1")], { projectNames: { p1: project } }), now: decisionsNow })[0].text;
+  assert.equal(ask("The factory needs your answer on #471: Use Astra", "See It Done: build"), "See It Done needs your answer on #471: Use Astra");
+  assert.equal(ask("The factory needs your answer on #12: Rename it", "AWML: build"), "AWML needs your answer on #12: Rename it");
+  assert.equal(ask("The factory needs your answer", "Garden Shed"), "The factory needs your answer", "no factory named: left as asked");
+  assert.equal(ask("Which plan?", "Tax: 2026"), "Which plan?", "not a factory's question");
+});
+
 test("decisions: with more than two, the second card says how many more", () => {
   const cards = decisionCards({ world: world([decision(1), decision(2), decision(3), decision(4)]), now: decisionsNow });
   assert.deepEqual(cards.map((c) => c.id), ["decision-d4", "decision-d3"]);
@@ -128,6 +136,14 @@ test("decisions: the cards take their place on the board, below what is more pre
   const late = { name: "server", run: "Ask", waitMs: 11 * 60_000 };
   const board = exceptionsFrom({ now: decisionsNow, world: world([decision(1), decision(2), decision(3)]), factory: factory(0, null, { late }) });
   assert.deepEqual(board.map((c) => c.id), ["decision-d3", "decision-d2", "queue"]);
+});
+
+test("decisions: a See It Done decision about #471 stands in for its \"#471 needs you\"; an AWML one about #471 does not", () => {
+  const ask = (project) => exceptionsFrom({ now: decisionsNow,
+    world: world([decision(1, "The factory needs your answer on #471: Use Astra", "p1")], { projectNames: { p1: project } }),
+    factory: factory(0, null, { needs: [{ number: 471, title: "Use Astra" }, { number: 47, title: "Other" }] }) }).map((c) => c.id);
+  assert.deepEqual(ask("See It Done: build"), ["decision-d1", "needs-47"]);
+  assert.deepEqual(ask("AWML: build"), ["decision-d1", "needs-471", "needs-47"]);
 });
 
 // --- Stuck projects -----------------------------------------------------------------------
@@ -158,15 +174,15 @@ const factory = (stuck, stuckReason, extra = {}) => ({ fresh: true, stuck, stuck
 test("factory: an issue stuck in the build factory raises a card with its title, and how many more", () => {
   const now = decisionsNow;
   assert.equal(factoryRule({ factory: factory(0, null), now }), null, "nothing stuck");
-  assert.deepEqual(factoryRule({ factory: factory(1, "Deploy keeps failing"), now }), { id: "factory", rank: RANK.factory, text: "Factory stuck \u00b7 Deploy keeps failing", why: null });
-  assert.deepEqual(factoryRule({ factory: factory(3, "Deploy keeps failing"), now }), { id: "factory", rank: RANK.factory, text: "Factory stuck \u00b7 Deploy keeps failing", why: "+2 more stuck" });
-  assert.deepEqual(factoryRule({ factory: factory(2, null), now }).text, "Factory stuck", "no title to give");
+  assert.deepEqual(factoryRule({ factory: factory(1, "Deploy keeps failing"), now }), { id: "factory", rank: RANK.factory, text: "See It Done stuck \u00b7 Deploy keeps failing", why: null });
+  assert.deepEqual(factoryRule({ factory: factory(3, "Deploy keeps failing"), now }), { id: "factory", rank: RANK.factory, text: "See It Done stuck \u00b7 Deploy keeps failing", why: "+2 more stuck" });
+  assert.deepEqual(factoryRule({ factory: factory(2, null), now }).text, "See It Done stuck", "no title to give");
 });
 
 test("queue: a machine.dev job queued over 10 minutes raises a card with its wait, its job and its run; only on fresh figures", () => {
   const late = { name: "server", run: "Add a dark mode", waitMs: 12.5 * 60_000 };
   assert.equal(queueRule({ factory: factory(0, null, { late: null }) }), null, "nothing late");
-  assert.deepEqual(queueRule({ factory: factory(0, null, { late }) }), { id: "queue", rank: RANK.queue, text: "machine.dev job queued 12 min", why: "server \u00b7 Add a dark mode" });
+  assert.deepEqual(queueRule({ factory: factory(0, null, { late }) }), { id: "queue", rank: RANK.queue, text: "See It Done job queued 12 min on machine.dev", why: "server \u00b7 Add a dark mode" });
   assert.equal(queueRule({ factory: { ...factory(0, null, { late }), fresh: false } }), null, "stale figures raise nothing");
 });
 

@@ -51,6 +51,13 @@ const daysAway = (t, now) => Math.round((Date.parse(londonDay(new Date(t))) - Da
 const minutesOfDay = (date) => { const t = londonTime(date); return t.hour * 60 + t.minute; };
 const ex = (id, text, why = null) => ({ id, rank: RANK[id], text, why });
 
+// Which build factory a card comes from, so the See It Done factory and the AWML factories are
+// told apart at a glance: by repository for a failed build, by the project's name ("See It Done:
+// build") for a decision a factory asks in See It Done. The figures in lib/factory.js are all
+// See It Done's.
+export const SEE_IT_DONE = "See It Done";
+export const FACTORY_REPOS = { seeitdone: SEE_IT_DONE, awml: "AWML", "awml-registry": "AWML" };
+
 // --- The house ----------------------------------------------------------------------------
 // home: {fresh, plug, chrisHome, weather}; fresh only while Home Assistant is
 // connected with a token (never the sample house).
@@ -112,10 +119,18 @@ export function decisionCards({ world, now }) {
   return waiting.slice(0, DECISIONS_SHOWN).map((d, i) => {
     const days = Math.floor((t - Date.parse(d.createdAt)) / DAY);
     const waited = !(days >= 1) ? "Asked today" : `Waiting ${days} ${days === 1 ? "day" : "days"}`;
-    const why = world.projectNames?.[d.projectId] || waited;
+    const project = world.projectNames?.[d.projectId];
+    const why = project || waited;
     const tail = i === DECISIONS_SHOWN - 1 && more > 0 ? ` \u00b7 +${more} more ${more === 1 ? "decision" : "decisions"}` : "";
-    return { ...ex("decisions", d.question || "A decision", why + tail), id: `decision-${d.id}` };
+    return { ...ex("decisions", namedFactory(d.question || "A decision", project), why + tail), id: `decision-${d.id}` };
   });
+}
+
+// A factory's question starts "The factory ..."; it names its factory from its project's name
+// before the colon ("See It Done: build" gives "See It Done needs your answer on #471: ...").
+function namedFactory(question, project) {
+  const factory = /^([^:]+):/.exec(project ?? "")?.[1]?.trim();
+  return factory && /^The factory\b/.test(question) ? question.replace(/^The factory\b/, factory) : question;
 }
 
 // A project queued for work for more than three days with no task done in it since.
@@ -140,7 +155,7 @@ export function stuckRule({ world, now }) {
 // 30 minutes, or a pull request whose last land failed): the oldest one's title, and how many more.
 export function factoryRule({ factory }) {
   if (!factory?.fresh || !(factory.stuck > 0)) return null;
-  const what = factory.stuckReason ? `Factory stuck \u00b7 ${factory.stuckReason}` : "Factory stuck";
+  const what = factory.stuckReason ? `${SEE_IT_DONE} stuck \u00b7 ${factory.stuckReason}` : `${SEE_IT_DONE} stuck`;
   return ex("factory", what, factory.stuck > 1 ? `+${factory.stuck - 1} more stuck` : null);
 }
 
@@ -232,7 +247,11 @@ export function buildRule({ facts, now }) {
   const days = daysAway(last.at, now);
   const day = days === 0 ? "At" : days === -1 ? "Yesterday" : weekdayFormat.format(new Date(last.at));
   const more = rest.length ? ` \u00b7 ${rest.length} more` : "";
-  return ex("build", `${last.what ?? "Build"} failed \u00b7 ${last.repo}`, `${day} ${clock(last.at)}${more}`);
+  const factory = FACTORY_REPOS[last.repo];
+  // The repository only where the factory's name does not already say it: "AWML · CI failed · awml-registry".
+  const where = factory?.replace(/ /g, "").toLowerCase() === last.repo ? "" : ` \u00b7 ${last.repo}`;
+  const text = factory ? `${factory} \u00b7 ${last.what ?? "Build"} failed${where}` : `${last.what ?? "Build"} failed \u00b7 ${last.repo}`;
+  return ex("build", text, `${day} ${clock(last.at)}${more}`);
 }
 
 // A post in its first week that the facts file names hot (gaining reach today three standard
@@ -293,7 +312,7 @@ export function queueRule({ factory }) {
   const late = factory?.fresh ? factory.late : null;
   if (!late) return null;
   const why = [late.name, late.run].filter(Boolean).join(" \u00b7 ");
-  return ex("queue", `machine.dev job queued ${Math.floor(late.waitMs / MIN)} min`, why || null);
+  return ex("queue", `${SEE_IT_DONE} job queued ${Math.floor(late.waitMs / MIN)} min on machine.dev`, why || null);
 }
 
 // --- What needs Chris in the build factory -------------------------------------------------
@@ -302,7 +321,7 @@ export function queueRule({ factory }) {
 // title as the why. Live figures only.
 export function needsCards({ factory }) {
   if (!factory?.fresh || !Array.isArray(factory.needs)) return [];
-  return factory.needs.map((n) => ({ ...ex("needs", `#${n.number} needs you`, n.title || null), id: `needs-${n.number}` }));
+  return factory.needs.map((n) => ({ ...ex("needs", `${SEE_IT_DONE} #${n.number} needs you`, n.title || null), id: `needs-${n.number}` }));
 }
 
 // --- The parcel at the door -----------------------------------------------------------------
@@ -332,6 +351,10 @@ export function rankExceptions(list) {
 
 // input: {now, home, forecast, world, history, facts, parcel, factory, news}. Each rule gives one
 // card or none; the decisions and what needs Chris give a card for each, the decisions two at most.
+// A See It Done decision that asks about #471 already says it needs him: no "#471 needs you" as well.
 export function exceptionsFrom(input) {
-  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...decisionCards(input), ...needsCards(input)]);
+  const decisions = decisionCards(input);
+  const asked = (n) => decisions.some((d) => d.text.startsWith(`${SEE_IT_DONE} `) && new RegExp(`#${n.number}\\b`).test(d.text));
+  const needs = needsCards({ factory: input.factory && { ...input.factory, needs: input.factory.needs?.filter((n) => !asked(n)) } });
+  return rankExceptions([...Object.values(RULES).map((rule) => rule(input)).filter(Boolean), ...decisions, ...needs]);
 }

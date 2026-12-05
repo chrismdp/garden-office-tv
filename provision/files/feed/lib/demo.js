@@ -37,9 +37,11 @@ function demoWorld(now) {
     p("d-4", "Pricing Page"),
     p("d-5", "Newsletter"),
     p("d-6", "Mobile App"),
+    p("d-7", "AWML: build"),
   ];
   const decisions = [
-    { id: "d-d1", question: "Which venue for the workshop?", projectId: "d-2", createdAt: iso(t - 2 * 24 * H), snoozedUntil: null },
+    // An AWML factory's question, so the cards show it apart from the See It Done factory's ask.
+    { id: "d-d1", question: "The factory needs your answer on #58: Keep the old step names?", projectId: "d-7", createdAt: iso(t - 2 * 24 * H), snoozedUntil: null },
   ];
   const tasks = [];
   for (let i = 0; i < 9; i++) tasks.push({ id: `d-t${i}`, projectId: projects[i % 6].id, doneAt: iso(t - (12 + i * 23) * MIN) });
@@ -102,7 +104,7 @@ function demoUsage(now) {
   return usageView({ fresh: true, usage }, now);
 }
 
-// The cards: a made-up decision, a made-up ask from the build factory, a late machine.dev job and a busy VPS and Mac, through
+// The cards: a made-up question from an AWML factory, a made-up ask from the See It Done factory, a late machine.dev job and a busy VPS and Mac, through
 // the real rules.
 function demoExceptions(world, now) {
   const projectNames = Object.fromEntries(world.projects.map((p) => [p.id, p.name]));
