@@ -104,7 +104,7 @@ test("demo mode shows only made-up data and stock photos, refuses the live pictu
       trend: "faster",
       mergedBehind: true,
     }, "the line in both its colours");
-    assert.deepEqual(Object.keys(demo.factory).sort(), ["buildsFixes", "flow", "held", "limits", "oldestPullMs", "openIssues", "ready", "runners", "source", "stale", "sweepAt", "sweepLate", "warning"], "nothing the screen no longer shows");
+    assert.deepEqual(Object.keys(demo.factory).sort(), ["buildsFixes", "factories", "flow", "held", "limits", "oldestPullMs", "openIssues", "ready", "runners", "source", "stale", "sweepAt", "sweepLate", "warning"], "nothing the screen no longer shows");
     for (const period of ["today", "week", "month"]) assert.equal(demo.goals[period].length, 3, `three goals ${period}`);
     assert.equal(demo.screen.call, false);
     for (const part of [demo.world, demo.home, demo.goals, demo.factory, demo.markets]) assert.equal(part.source, "live", "no sample mark");

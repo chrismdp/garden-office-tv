@@ -79,7 +79,8 @@
   #goals .group + .group { margin-top: 14px; }
   #goals .head { font-size: 22px; line-height: 28px; color: var(--quiet); letter-spacing: 0.005em; margin-bottom: 2px; }
   #goals .head { display: flex; justify-content: space-between; gap: 16px; }
-  #goals .head .counts { flex: none; }
+  #goals .head > :first-child { flex: none; white-space: nowrap; }
+  #goals .head .counts { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Over three goals in a period: worth noticing, so a soft orange, never the factory's red. */
   #goals .over { color: #e39d62; }
   #goals .item, #goals .more, #goals .count, #goals .empty { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -90,38 +91,42 @@
   #goals.dim .item, #goals.dim .today .item, #goals.dim .today .item.overdue, #goals.dim .over { color: var(--quiet); }
   #goals .changed { animation: changed 1400ms ease-out; }
 
-  /* The factory's flow, one line: today's lead time and merges, each with the last 7 days' in
-     white brackets. Today's lead time is green when shorter than the 7 days', red when longer.
-     Under it, one line in the alarm red when a stage of the factory piles up past its own limit.
-     It takes no room when empty: when it comes, the line rises and the goals give it up,
-     because an alarm is worth that. */
-  /* The factory's lines are read from across the room: 28px words, 34px figures, few of them.
-     The first: the changes merged and the lead time over 24 hours and 7 days.
-     Too wide for the column, it steps down to fit (app.js): first a narrower gap round the dot,
-     then a smaller type, by --fit. */
-  #flow .line { --fit: 1; font-size: calc(28px * var(--fit)); line-height: 44px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
-  #flow .line [data-k] .v { font-size: calc(34px * var(--fit)); font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }
-  #flow .line .avg, #flow .line .avg [data-k] .v { color: var(--ink); }
-  #flow .line .sep { margin: 0 16px; }
-  #flow .line.tight .sep { margin: 0 10px; }
-  #flow .line .none .v { color: var(--faint); }
-  #flow .line .faster .v { color: var(--up); }
-  #flow .line .slower .v { color: var(--red); }
-  #flow.dim .line, #flow.dim .line .avg, #flow.dim .line [data-k] .v { color: var(--quiet); }
+  /* The factories' table (app.js), read from across the room like the portfolio: a row per factory,
+     named, then its pull requests merged (today / the 7 days' daily average), its lead time (today /
+     the 7 days') and its workers running (/ the limit) with any queued (+1). Today's figures are the
+     big ones; the 7 days' are smaller. Today's merges red when behind; today's lead time green when
+     faster, red when slower; a queue red past 10 minutes. A row with stale or sample figures is grey. */
+  #factories { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #factories col.fig { width: 132px; }
+  #factories col.lead { width: 168px; }
+  #factories col.workers { width: 110px; }
+  #factories th, #factories td { padding: 0; font-weight: 400; white-space: nowrap; overflow: hidden; }
+  #factories thead th { font-size: 22px; color: var(--quiet); text-align: right; padding-bottom: 2px; letter-spacing: 0.005em; }
+  #factories thead th.title { text-align: left; }
+  #factories tbody th { text-align: left; font-size: 26px; color: var(--soft); letter-spacing: 0.005em; text-overflow: ellipsis; }
+  #factories td { text-align: right; font-size: 22px; color: var(--quiet); line-height: 44px; }
+  #factories td .v { font-size: 34px; font-weight: 350; color: var(--ink); letter-spacing: -0.01em; }
+  #factories td .avg .v { font-size: 24px; color: var(--soft); }
+  #factories td .of { font-size: 22px; }
+  #factories td .queued { color: var(--soft); }
+  #factories td .late { color: var(--red); }
+  #factories td .v.none { color: var(--faint); }
+  #factories td .v.faster { color: var(--up); }
+  #factories td .v.slower { color: var(--red); }
+  #factories tr.dim th, #factories tr.dim td, #factories tr.dim td .v { color: var(--quiet); }
   #flow .warning:has(> .v:empty) { display: none; }
   #flow .warning { height: 30px; margin-top: 2px; font-size: 22px; line-height: 30px; color: var(--red); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* The factory's work and its backlog, two lines under the factory line (app.js): "Building 4/6 •
-     Workers 7/10 · 1 queued", then "14 issues • oldest PR 13 h". A queue goes red past 10 minutes, as
-     machine.dev drops a job at 15; a late sweep is red. Too wide, they step down like the usage line.
-     Dimmed with stale or sample figures. */
-  #runners, #factory-state { --fit: 1; font-size: calc(28px * var(--fit)); line-height: 44px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
-  #runners:empty, #factory-state:empty { display: none; }
-  #runners .v, #factory-state .v { font-size: calc(34px * var(--fit)); font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }
-  #runners .late, #factory-state .late, #runners .late .v, #factory-state .late .v { color: var(--red); }
-  #runners .sep, #factory-state .sep { margin: 0 16px; }
-  #runners.tight .sep, #factory-state.tight .sep { margin: 0 10px; }
-  #runners.dim .v, #factory-state.dim .v { color: var(--quiet); }
-  #runners.dim .late, #factory-state.dim .late { color: var(--quiet); }
+  /* See It Done's own line under the table (app.js): "See It Done: building 4/6 • 14 issues", with
+     the held issues, a Mac or VPS queue and a late sweep (red) only when there are any. Too wide, it
+     steps down like the usage line. Dimmed with stale or sample figures. */
+  #runners { --fit: 1; font-size: calc(28px * var(--fit)); line-height: 44px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
+  #runners:empty { display: none; }
+  #runners .v { font-size: calc(34px * var(--fit)); font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }
+  #runners .late, #runners .late .v { color: var(--red); }
+  #runners .sep { margin: 0 16px; }
+  #runners.tight .sep { margin: 0 10px; }
+  #runners.dim .v { color: var(--quiet); }
+  #runners.dim .late { color: var(--quiet); }
   /* Claude's and Codex's usage limits, one quiet line under the factory line: the share of each
      one's 5-hour session and of its week used. Amber from 80%; red when full, saying when it opens
      again. Too wide, it steps down like the factory line. It takes no room while there are no figures (no facts file, or a stale one). */
@@ -358,10 +363,13 @@
         <div class="stat" id="done" aria-hidden="true"><div class="num"><span class="v">–</span></div><div class="label">Done today</div></div>
       </div>
       <div class="stat" id="flow">
-        <div class="line"><span data-w="today" data-k="merged"><span class="v">–</span></span> <span class="avg">/ <span data-w="week" data-k="mergedPerDay"><span class="v">–</span></span></span> <span class="k">changes</span><span class="sep">•</span><span data-w="today" data-k="leadTime"><span class="v">–</span></span> <span class="avg">/ <span data-w="week" data-k="leadTime"><span class="v">–</span></span></span> <span class="k">lead time</span></div>
+        <table id="factories" aria-label="The build factories">
+          <colgroup><col class="name"><col class="fig"><col class="lead"><col class="workers"></colgroup>
+          <thead><tr><th class="title">Factory</th><th>PRs</th><th>Lead time</th><th>Workers</th></tr></thead>
+          <tbody></tbody>
+        </table>
         <div class="warning"><span class="v"></span></div>
-        <div id="runners" aria-label="Factory workers"></div>
-        <div id="factory-state" aria-label="Factory state"></div>
+        <div id="runners" aria-label="See It Done factory"></div>
         <div id="usage" aria-label="Claude and Codex usage"></div>
       </div>
       <div class="stat" id="markets">

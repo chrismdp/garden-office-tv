@@ -143,47 +143,39 @@ function renderOffice(home) {
   setText(heater.querySelector(".l"), o?.heater?.on === false ? "Heater off" : "Heater");
 }
 
-// --- The build factory: one line above the portfolio, the warning and the runner queues under it
+// --- The build factories: their table above the portfolio, the warning and See It Done's own line under it
 function renderFactory(f) {
   renderFlow(f);
   renderRunners(f);
-  renderFactoryState(f);
-  fitFactoryLines();
 }
 
-// The factory line, too wide for the column, steps down until it fits: first a narrower gap round
-// the dot, then a smaller type, to no less than 88% of its size. A normal line is untouched.
-const FIT_MIN = 0.88;
-function fitFactoryLines() {
-  for (const line of $("flow").querySelectorAll(".line")) {
-    line.classList.remove("tight");
-    line.style.removeProperty("--fit");
-    const over = () => line.scrollWidth > line.clientWidth;
-    if (!over()) continue;
-    line.classList.add("tight");
-    for (let fit = 0.99; over() && fit >= FIT_MIN - 0.001; fit -= 0.01) line.style.setProperty("--fit", fit.toFixed(2));
-  }
-}
-document.fonts.ready.then(fitFactoryLines);
-
-// The line: the changes merged and the lead time (the feed's words, "5 h") over the last
-// 24 hours and the 7 days, a faint dash when there is none. The 24 hours' lead time is
-// green when shorter than the 7 days', red when longer; its changes are red when fewer than the
-// 7 days' daily average. Under it, the feed's warning line, empty when no stage is piling up.
+// --- The factories' table: one row per factory, named, its figures in columns ------------
+// "See It Done   3 / 21   6 h / 9 h   7/10 +1": the pull requests merged in the last 24 hours and
+// the 7 days' daily average; the lead time over the 24 hours and the 7 days; the jobs running on
+// its runners (out of machine.dev's limit for See It Done) and any queued, "+1". Today's merges are
+// red when fewer than the 7 days' average; today's lead time green when shorter than the 7 days',
+// red when longer; the queue red once a job has waited 10 minutes. A faint dash for nothing read.
+// A row is grey with stale or sample figures. Under it, the feed's warning line, empty when no
+// stage is piling up.
 function renderFlow(f) {
   const el = $("flow");
-  const flow = f?.flow;
-  const dim = f?.source === "sample" || Boolean(flow?.stale);
-  el.classList.toggle("dim", dim);
-  for (const cell of el.querySelectorAll("[data-k]")) {
-    const value = flow?.ready ? flow[cell.dataset.w]?.[cell.dataset.k] : null;
-    setCell(cell, value == null ? "–" : String(value), value == null);
-    const trend = cell.dataset.w === "today" && cell.dataset.k === "leadTime" && !dim ? flow?.trend : null;
-    cell.classList.toggle("faster", trend === "faster");
-    const behind = cell.dataset.w === "today" && cell.dataset.k === "merged" && !dim && flow?.mergedBehind === true;
-    cell.classList.toggle("slower", trend === "slower" || behind);
-  }
-  const warning = f?.ready && !dim && !f.stale ? f.warning ?? "" : "";
+  const sample = f?.source === "sample";
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const fig = (x, cls = "") => (x == null ? '<span class="v none">–</span>' : `<span class="v ${cls}">${esc(x)}</span>`);
+  const rows = (f?.factories ?? []).map((r) => {
+    const dim = sample || r.stale;
+    const behind = !dim && r.behind ? "slower" : "";
+    const trend = dim ? "" : r.trend === "faster" ? "faster" : r.trend === "slower" ? "slower" : "";
+    const of = r.running != null && r.limit != null ? `<span class="of">/${r.limit}</span>` : "";
+    const queued = r.queued > 0 ? ` <span class="${r.late && !dim ? "late" : "queued"}">+${r.queued}</span>` : "";
+    return `<tr class="${dim ? "dim" : ""}"><th>${esc(r.name)}</th>` +
+      `<td>${fig(r.merged, behind)}<span class="avg"> / ${fig(r.perDay)}</span></td>` +
+      `<td>${fig(r.lead, trend)}<span class="avg"> / ${fig(r.leadWeek)}</span></td>` +
+      `<td>${fig(r.running)}${of}${queued}</td></tr>`;
+  }).join("");
+  const body = el.querySelector("tbody");
+  if (body.dataset.html !== rows) { body.dataset.html = rows; body.innerHTML = rows; }
+  const warning = f?.ready && !sample && !f.stale ? f.warning ?? "" : "";
   const v = el.querySelector(".warning .v");
   if (v.textContent !== warning) {
     v.textContent = warning;
@@ -204,43 +196,24 @@ function fitWarning() {
 }
 document.fonts.ready.then(fitWarning);
 
-// --- What the factory is doing: "Building 4/6 • Workers 7/10 · 1 queued 11 m" --------------
-// The builds and fixes going, out of the sweep's limit; the machine.dev workers running, out of the
-// jobs it runs at once, and any queued there, with the oldest wait once past 10 minutes, in red,
-// since machine.dev drops a job queued 15. The Mac and the VPS only when a job waits for one (a busy
-// one has its own card). No figures, no line.
+// --- See It Done's own line, under the table: "See It Done: building 4/6 • 14 issues" -------
+// The builds and fixes going, out of the sweep's limit, and the open issues (the table's lead time
+// says how long work takes, so the oldest pull request's age is no longer drawn). Only when they matter: the issues held behind another on purpose, a job queued
+// for the Mac or the VPS (a busy one has its own card), and "No sweep since 11:19" in red when the
+// sweep has not run for 20 minutes while a pull request is open. No figures, no line.
 const RUNNER_LATE_MS = 10 * 60_000;
 function renderRunners(f) {
   const v = (x) => `<span class="v">${x}</span>`;
-  const of = (n) => (Number.isFinite(n) ? `/${n}` : "");
-  const queued = (q, name) => {
-    const late = q.queued > 0 && q.oldestMs > RUNNER_LATE_MS;
-    return `<span class="${late ? "late" : ""}">${name}${v(q.queued)} queued${late ? ` ${Math.floor(q.oldestMs / 60_000)} m` : ""}</span>`;
-  };
   const parts = [];
-  if (Number.isInteger(f?.buildsFixes)) parts.push(`Building ${v(f.buildsFixes)}${of(f.limits?.starts)}`);
-  const r = f?.runners;
-  if (r?.machine) parts.push(`Workers ${v(r.machine.running ?? 0)}${of(f.limits?.machine)}${r.machine.queued > 0 ? ` · ${queued(r.machine, "")}` : ""}`);
-  for (const [k, name] of [["mac", "Mac "], ["vps", "VPS "]]) if (r?.[k]?.queued > 0) parts.push(queued(r[k], name));
-  setFitted($("runners"), parts.join('<span class="sep">•</span>'), f);
-}
-
-// --- The factory's backlog: "14 issues • oldest PR 13 h • 2 held" --------------------------
-// The open issues and the oldest open pull request's age; the issues held behind another on
-// purpose, when there are any; and, only when it has not run for 20 minutes while a pull request is
-// open, "No sweep since 11:19" in red. No figures, no line.
-const age = (ms) => {
-  const m = Math.floor(ms / 60_000);
-  return m < 60 ? `${m} m` : m < 48 * 60 ? `${Math.floor(m / 60)} h` : `${(m / 1440).toFixed(1)} d`;
-};
-function renderFactoryState(f) {
-  const v = (x) => `<span class="v">${x}</span>`;
-  const parts = [];
+  if (Number.isInteger(f?.buildsFixes)) parts.push(`building ${v(f.buildsFixes)}${Number.isFinite(f.limits?.starts) ? `/${f.limits.starts}` : ""}`);
   if (Number.isInteger(f?.openIssues)) parts.push(`${v(f.openIssues)} issues`);
-  if (Number.isFinite(f?.oldestPullMs)) parts.push(`oldest PR ${v(age(f.oldestPullMs))}`);
   if (f?.held > 0) parts.push(`${v(f.held)} held`);
+  for (const [k, name] of [["mac", "Mac"], ["vps", "VPS"]]) {
+    const q = f?.runners?.[k];
+    if (q?.queued > 0) parts.push(`<span class="${q.oldestMs > RUNNER_LATE_MS ? "late" : ""}">${name} ${v(q.queued)} queued</span>`);
+  }
   if (f?.sweepAt && f.sweepLate) parts.push(`<span class="late">No sweep since ${v(clockText(new Date(f.sweepAt)))}</span>`);
-  setFitted($("factory-state"), parts.join('<span class="sep">•</span>'), f);
+  setFitted($("runners"), parts.length ? `See It Done: ${parts.join('<span class="sep">•</span>')}` : "", f);
 }
 
 // A quiet line under the factory line: drawn only when it changes, dimmed with sample or stale
@@ -261,7 +234,7 @@ function fitLine(el) {
   el.classList.add("tight");
   for (let fit = 0.99; over() && fit >= 0.7 - 0.001; fit -= 0.01) el.style.setProperty("--fit", fit.toFixed(2));
 }
-document.fonts.ready.then(() => { fitLine($("runners")); fitLine($("factory-state")); });
+document.fonts.ready.then(() => fitLine($("runners")));
 
 // --- Claude's and Codex's usage: one line under the factory line --------------------------
 // "Claude 46% · week 83% • Codex week 38%": each tool's 5-hour session, then its week, a window

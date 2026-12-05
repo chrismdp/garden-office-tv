@@ -75,7 +75,7 @@ const headers = (token) => ({
 
 // Every request to GitHub. The error names what was asked and the status, never the query's
 // values or the headers.
-async function getJson(url, what, token, fetchImpl) {
+export async function getJson(url, what, token, fetchImpl) {
   let res;
   try {
     res = await fetchImpl(url, { headers: headers(token), signal: AbortSignal.timeout(15_000) });
@@ -532,4 +532,29 @@ export function factoryWarning(figures, limits) {
     .slice(0, 2)
     .map(({ k }) => `${STAGE_NAMES[k]} piling up · ${figures[k]}, usually ${Math.round(limits[k].mean)}`)
     .join(" · ");
+}
+
+// --- A factory's row in the screen's table ------------------------------------------------
+// One factory's figures as the screen shows them, by name, so See It Done's and the AWML
+// factories' sit side by side: today's merges and the 7 days' daily average (behind when today's
+// are fewer), today's lead time and the 7 days' (with today's trend), and the jobs running (out of
+// the runners' limit, where there is one) and queued, late when one has waited past 10 minutes.
+// flow: {today, week} as fetchFlow gives them, or null before the first read. workers: {running,
+// queued, oldestMs} or null.
+const QUEUE_LATE_MS = 10 * 60_000;
+export function factoryRow(name, { flow = null, workers = null, limit = null, stale = false } = {}) {
+  const queued = workers?.queued ?? 0;
+  return {
+    name, stale,
+    merged: flow ? flow.today.merged : null,
+    perDay: flow ? mergedPerDay(flow.week.merged) : null,
+    behind: flow ? mergedBehind(flow.today.merged, flow.week.merged) : false,
+    lead: flow ? leadTimeText(flow.today.leadTimeMs) : null,
+    leadWeek: flow ? leadTimeText(flow.week.leadTimeMs) : null,
+    trend: flow ? leadTimeTrend(flow.today.leadTimeMs, flow.week.leadTimeMs) : null,
+    running: workers ? workers.running ?? 0 : null,
+    limit: Number.isFinite(limit) ? limit : null,
+    queued,
+    late: queued > 0 && workers.oldestMs > QUEUE_LATE_MS,
+  };
 }

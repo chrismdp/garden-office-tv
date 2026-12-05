@@ -32,7 +32,7 @@ const M = 60_000;
 const H = 60 * M;
 const NONE_OVER = Object.fromEntries(FIGURES.map((k) => [k, false]));
 const T0 = Date.parse("2026-12-01T10:00:00Z");
-const flowAsks = (gh) => gh.requests.filter((r) => r.params.q?.includes("is:closed") && !r.params.q.includes("..") && r.params.page === "1").length;
+const flowAsks = (gh) => gh.requests.filter((r) => r.params.q?.includes("is:closed") && !r.params.q.includes("..") && !r.params.q.includes("awml") && r.params.page === "1").length;
 // The year's reads, counted by its first chunk of merges (the 365 days start on 1 or 2 December 2025).
 const yearAsks = (gh) => gh.requests.filter((r) => /is:merged merged:2025-12-0[12]\.\./.test(r.params.q ?? "") && r.params.page === "1").length;
 const github = (gh, extra = {}) => ({ GITHUB_TOKEN: "gh-token", GITHUB_API_URL: gh.url, GITHUB_PAUSE_MS: "0", ...extra });
@@ -77,6 +77,10 @@ test("with a GitHub token the feed shows what needs Chris, Stuck, the queues, th
         trend: "faster",
         mergedBehind: false,
       },
+      factories: [
+        { name: "See It Done", stale: false, merged: 1, perDay: 0, behind: false, lead: "5 h", leadWeek: "30 h", trend: "faster", running: 0, limit: 10, queued: 0, late: false },
+        { name: "AWML", stale: false, merged: null, perDay: null, behind: false, lead: null, leadWeek: null, trend: null, running: null, limit: null, queued: 0, late: false }, // this fake has no AWML
+      ],
     });
     assert.deepEqual(s.exceptions, [
       { id: "needs-7", rank: RANK.needs, text: "See It Done #7 needs you", why: "Pick a colour", urgent: false },
@@ -265,7 +269,9 @@ test("before the first good GitHub poll there are no figures", async () => {
   const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: () => {} });
   await feed.flowRead();
   try {
-    assert.deepEqual((await state(feed.port)).factory, { source: "live", stale: false, ready: false, flow: { stale: false, ready: false } });
+    const { factories, ...factory } = (await state(feed.port)).factory;
+    assert.deepEqual(factory, { source: "live", stale: false, ready: false, flow: { stale: false, ready: false } });
+    assert.deepEqual(factories.map((r) => [r.name, r.merged, r.lead, r.running]), [["See It Done", null, null, null], ["AWML", null, null, null]]);
   } finally {
     await feed.close();
     await gh.close();

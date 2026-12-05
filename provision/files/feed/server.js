@@ -20,9 +20,10 @@ import { fileURLToPath } from "node:url";
 import { initialTakeover, stepTakeover, viewTakeover, nextTakeoverChange } from "./lib/takeover.js";
 import { summarise, createWorldSource, fetchWorld, fetchGoals, goalsFrom } from "./lib/sid.js";
 import { assignSlots, pickShown } from "./lib/slots.js";
-import { fixture, goalsFixture, factoryFixture, flowFixture, yearFixture } from "./lib/fixture.js";
+import { fixture, goalsFixture, factoryFixture, flowFixture, yearFixture, awmlFixture } from "./lib/fixture.js";
+import { fetchAwml } from "./lib/awml.js";
 import {
-  fetchFactory, fetchFlow, fetchYear, workflowLookups, YEAR_PAUSE_MS, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory,
+  fetchFactory, fetchFlow, fetchYear, workflowLookups, YEAR_PAUSE_MS, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory, factoryRow,
   factoryLimits, factoryOver, factoryWarning, FIGURES,
 } from "./lib/factory.js";
 import { ENTITIES, WATCHED, createDoorEvents } from "./lib/ha-events.js";
@@ -130,6 +131,8 @@ export async function startFeed({
   // Its flow, read every 15 minutes: the last good figures stay up, stale after 30 minutes.
   const flowSource = createWorldSource({ startedAt: now(), staleAfterMs: FLOW_STALE_MS });
   let flowAskedAt = null;
+  // The AWML factories, read with the factory's figures every 2 minutes: stale after 15 minutes.
+  const awmlSource = createWorldSource({ startedAt: now(), staleAfterMs: FACTORY_STALE_MS });
   let year = null; // the last good year: {leadTimeMs, merged, days}
   let yearReadAt = null; // when the last good year was read
   let yearAskedAt = null;
@@ -284,11 +287,21 @@ export async function startFeed({
       mergedBehind: mergedBehind(today.merged, week.merged),
     };
   }
+  // The table: one row per factory, See It Done's first, each with its own freshness.
+  function factoriesView(t) {
+    const f = factorySource.view(t);
+    const fl = flowSource.view(t);
+    const a = awmlSource.view(t);
+    return [
+      factoryRow("See It Done", { flow: fl.world, workers: f.world?.queues?.machine ?? null, limit: f.world?.limits?.machine, stale: fl.stale || f.stale }),
+      factoryRow("AWML", { flow: a.world, workers: a.world, stale: a.stale }),
+    ];
+  }
   function factoryView() {
     const t = now();
     const v = factorySource.view(t);
     const head = { source: githubConfigured ? "live" : "sample", stale: v.stale, ready: Boolean(v.world) };
-    if (!v.world) return { ...head, flow: flowView(t) };
+    if (!v.world) return { ...head, flow: flowView(t), factories: factoriesView(t) };
     const f = v.world;
     const figures = { ...f, leadTime: liveFlow(t)?.week.leadTimeMs ?? null };
     const limits = factoryLimits(factoryHistory, new Date(t));
@@ -305,6 +318,7 @@ export async function startFeed({
       over: Object.fromEntries(FIGURES.map((k) => [k, over[k] && (k === "leadTime" ? githubConfigured : live)])),
       warning: live ? factoryWarning(figures, limits) : "",
       flow: flowView(t),
+      factories: factoriesView(t),
     };
   }
 
@@ -681,6 +695,8 @@ export async function startFeed({
     if (factoryDue) factoryAskedAt = t;
     const factoryAsked = !factoryDue ? null : githubConfigured ? fetchFactory(githubUrl, env.GITHUB_TOKEN, fetch, new Date(t)) : Promise.resolve(factoryFixture());
     factoryAsked?.catch(() => {}); // awaited below
+    const awmlAsked = !factoryDue ? null : githubConfigured ? fetchAwml(githubUrl, env.GITHUB_TOKEN, fetch, new Date(t)) : Promise.resolve(awmlFixture());
+    awmlAsked?.catch(() => {}); // awaited below
     // The flow every 15 minutes, failures included, so a failing read is not retried every minute.
     const flowDue = flowAskedAt == null || t - flowAskedAt >= FLOW_MS;
     if (flowDue) flowAskedAt = t;
@@ -750,6 +766,14 @@ export async function startFeed({
       }
     } catch (err) {
       if (factorySource.fail(err, t)) log(`github: ${err.message}; keeping the last factory figures`);
+    }
+    if (awmlAsked) try {
+      const figures = await awmlAsked;
+      const failing = awmlSource.view(t).error != null;
+      awmlSource.succeed(figures, t);
+      if (failing) log("github awml: reachable again");
+    } catch (err) {
+      if (awmlSource.fail(err, t)) log(`github awml: ${err.message}; keeping the last AWML figures`);
     }
     if (newsAsked) try {
       const read = await newsAsked;

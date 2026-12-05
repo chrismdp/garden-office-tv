@@ -8,7 +8,7 @@
 
 import { summarise, goalsFrom } from "./sid.js";
 import { assignSlots, pickShown } from "./slots.js";
-import { leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay } from "./factory.js";
+import { leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, factoryRow } from "./factory.js";
 import { decisionCards, needsCards, queueRule, loadRule, rankExceptions, aboveRain } from "./exceptions.js";
 import { applyEntities, homeView } from "./home.js";
 import { homeFixture } from "./home-fixture.js";
@@ -82,6 +82,11 @@ function demoFactory(now) {
     buildsFixes: 4, limits: { starts: 6, machine: 10 }, openIssues: 14, oldestPullMs: 13 * H, held: 2,
     sweepAt: new Date(now.getTime() - 6 * MIN).toISOString(), sweepLate: false,
     runners: { machine: { running: 7, queued: 1, oldestMs: 11 * MIN }, mac: { running: 1, queued: 0, oldestMs: null }, vps: { running: 1, queued: 0, oldestMs: null } },
+    // Both factories side by side: See It Done's machine.dev with a job queued past 10 minutes, in red.
+    factories: [
+      factoryRow("See It Done", { flow: { today, week }, workers: { running: 7, queued: 1, oldestMs: 11 * MIN }, limit: 10 }),
+      factoryRow("AWML", { flow: { today: { leadTimeMs: 2 * H, merged: 4 }, week: { leadTimeMs: 5 * H, merged: 21 } }, workers: { running: 2, queued: 0, oldestMs: null } }),
+    ],
     flow: {
       stale: false, ready: true,
       today: shown(today),

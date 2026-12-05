@@ -71,6 +71,10 @@ export function flowFixture() {
   const H = 60 * 60_000;
   return { today: { leadTimeMs: 5 * H, merged: 3 }, week: { leadTimeMs: 31 * H, merged: 17 } };
 }
+export function awmlFixture() {
+  const H = 60 * 60_000;
+  return { today: { leadTimeMs: 2 * H, merged: 1 }, week: { leadTimeMs: 7 * H, merged: 9 }, running: 2, queued: 0, oldestMs: null };
+}
 export function yearFixture() {
   return { leadTimeMs: 23 * 60 * 60_000, merged: 1460, days: 365 };
 }

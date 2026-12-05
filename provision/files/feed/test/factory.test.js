@@ -794,3 +794,15 @@ test("factoryWarning: two or more over, biggest excess first, at most two, on on
   assert.equal(factoryWarning({ ...over, building: 0, inReview: 0 }, limits), "New piling up · 5, usually 3", "2.5 rounds to 3");
   assert.equal(factoryWarning(figures(0, { inReview: 3 }), limits), "In review piling up · 3, usually 2");
 });
+
+test("factoryRow: a factory's figures as its row shows them, by name", async () => {
+  const { factoryRow } = await import("../lib/factory.js");
+  const H = 60 * 60_000;
+  const flow = { today: { leadTimeMs: 5 * H, merged: 2 }, week: { leadTimeMs: 9 * H, merged: 35 } };
+  assert.deepEqual(factoryRow("AWML", { flow, workers: { running: 3, queued: 1, oldestMs: 11 * 60_000 }, limit: 10 }), {
+    name: "AWML", stale: false, merged: 2, perDay: 5, behind: true, lead: "5 h", leadWeek: "9 h", trend: "faster",
+    running: 3, limit: 10, queued: 1, late: true,
+  });
+  const none = factoryRow("See It Done");
+  assert.deepEqual([none.merged, none.lead, none.running, none.queued, none.late], [null, null, null, 0, false], "nothing read yet");
+});
