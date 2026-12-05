@@ -116,9 +116,9 @@
   #factories tr.dim th, #factories tr.dim td, #factories tr.dim td .v { color: var(--quiet); }
   #flow .warning:has(> .v:empty) { display: none; }
   #flow .warning { height: 30px; margin-top: 2px; font-size: 22px; line-height: 30px; color: var(--red); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* See It Done's own line under the table (app.js): "See It Done: building 4/6 • 14 issues", with
-     the held issues, a Mac or VPS queue and a late sweep (red) only when there are any. Too wide, it
-     steps down like the usage line. Dimmed with stale or sample figures. */
+  /* See It Done's note under the table (app.js), only when there is something to say: "See It Done:
+     2 held", a Mac or VPS job waiting over 10 minutes and a late sweep, both red. Too wide, it steps
+     down like the usage line. Dimmed with stale or sample figures. */
   #runners { --fit: 1; font-size: calc(28px * var(--fit)); line-height: 44px; color: var(--quiet); letter-spacing: 0.005em; white-space: nowrap; overflow: hidden; }
   #runners:empty { display: none; }
   #runners .v { font-size: calc(34px * var(--fit)); font-weight: 350; color: var(--soft); letter-spacing: -0.01em; }

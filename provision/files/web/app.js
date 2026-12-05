@@ -196,21 +196,18 @@ function fitWarning() {
 }
 document.fonts.ready.then(fitWarning);
 
-// --- See It Done's own line, under the table: "See It Done: building 4/6 • 14 issues" -------
-// The builds and fixes going, out of the sweep's limit, and the open issues (the table's lead time
-// says how long work takes, so the oldest pull request's age is no longer drawn). Only when they matter: the issues held behind another on purpose, a job queued
-// for the Mac or the VPS (a busy one has its own card), and "No sweep since 11:19" in red when the
-// sweep has not run for 20 minutes while a pull request is open. No figures, no line.
+// --- See It Done's note under the table, only when there is something to say --------------
+// "See It Done: 2 held • No sweep since 11:19": the issues held behind another on purpose, a job
+// waiting over 10 minutes for the Mac or the VPS, in red, and, in red, the sweep when it has not run
+// for 20 minutes while a pull request is open. Nothing to say, no line.
 const RUNNER_LATE_MS = 10 * 60_000;
 function renderRunners(f) {
   const v = (x) => `<span class="v">${x}</span>`;
   const parts = [];
-  if (Number.isInteger(f?.buildsFixes)) parts.push(`building ${v(f.buildsFixes)}${Number.isFinite(f.limits?.starts) ? `/${f.limits.starts}` : ""}`);
-  if (Number.isInteger(f?.openIssues)) parts.push(`${v(f.openIssues)} issues`);
   if (f?.held > 0) parts.push(`${v(f.held)} held`);
   for (const [k, name] of [["mac", "Mac"], ["vps", "VPS"]]) {
     const q = f?.runners?.[k];
-    if (q?.queued > 0) parts.push(`<span class="${q.oldestMs > RUNNER_LATE_MS ? "late" : ""}">${name} ${v(q.queued)} queued</span>`);
+    if (q?.queued > 0 && q.oldestMs > RUNNER_LATE_MS) parts.push(`<span class="late">${name} ${v(q.queued)} queued</span>`);
   }
   if (f?.sweepAt && f.sweepLate) parts.push(`<span class="late">No sweep since ${v(clockText(new Date(f.sweepAt)))}</span>`);
   setFitted($("runners"), parts.length ? `See It Done: ${parts.join('<span class="sep">•</span>')}` : "", f);
