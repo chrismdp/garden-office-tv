@@ -18,7 +18,7 @@ const DAY = 24 * H;
 // call mode.
 export const RANK = {
   leaveUrgent: 1, meeting: 2, leave: 3, agent: 4, build: 5, rain: 6, parcel: 7, car: 8, load: 9,
-  news: 10, talk: 11, decisions: 12, needs: 13, factory: 14, stuck: 15, post: 16,
+  news: 10, talk: 11, decisions: 12, needs: 13, queue: 14, factory: 15, stuck: 16, post: 17,
 };
 export const aboveRain = (card) => card.rank < RANK.rain;
 
@@ -134,10 +134,10 @@ export function stuckRule({ world, now }) {
 }
 
 // --- The build factory ----------------------------------------------------------------------
-// factory: {fresh, stuck, stuckReason}; fresh only for live GitHub figures that are not stale.
+// factory: {fresh, stuck, stuckReason, late}; fresh only for live GitHub figures that are not stale.
 
-// An issue in See It Done's build factory is labelled stuck: the oldest one's title, and how
-// many more.
+// Work in See It Done's build factory is stuck (an issue labelled build with no run about it in
+// 30 minutes, or a pull request whose last land failed): the oldest one's title, and how many more.
 export function factoryRule({ factory }) {
   if (!factory?.fresh || !(factory.stuck > 0)) return null;
   const what = factory.stuckReason ? `Factory stuck \u00b7 ${factory.stuckReason}` : "Factory stuck";
@@ -287,8 +287,17 @@ export function trackStory(tracked, read, t) {
   return tracked?.key === key ? tracked : { key, since: t };
 }
 
+// A machine.dev job queued over 10 minutes: machine.dev drops it at 15. The longest waiting, with
+// the job and its run's name.
+export function queueRule({ factory }) {
+  const late = factory?.fresh ? factory.late : null;
+  if (!late) return null;
+  const why = [late.name, late.run].filter(Boolean).join(" \u00b7 ");
+  return ex("queue", `machine.dev job queued ${Math.floor(late.waitMs / MIN)} min`, why || null);
+}
+
 // --- What needs Chris in the build factory -------------------------------------------------
-// factory.needs: [{number, title}], the issues and pull requests assigned to him, the latest
+// factory.needs: [{number, title}], the issues and pull requests labelled needs-chris, the latest
 // updated first. A card for each, "#328 needs you", its title as the why. Live figures only.
 export function needsCards({ factory }) {
   if (!factory?.fresh || !Array.isArray(factory.needs)) return [];
@@ -307,7 +316,7 @@ export function parcelRule({ parcel, now }) {
 
 export const RULES = {
   leave: leaveRule, meeting: meetingRule, agent: agentRule, build: buildRule, rain: rainRule, parcel: parcelRule,
-  car: carRule, load: loadRule, talk: talkRule, factory: factoryRule, stuck: stuckRule, post: postRule,
+  car: carRule, load: loadRule, talk: talkRule, queue: queueRule, factory: factoryRule, stuck: stuckRule, post: postRule,
   news: newsRule,
 };
 

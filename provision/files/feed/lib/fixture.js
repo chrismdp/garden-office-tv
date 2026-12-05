@@ -57,7 +57,12 @@ export function goalsFixture() {
 // Sample factory figures and flow, in the shapes lib/factory.js reads from GitHub, used until a
 // GitHub token exists.
 export function factoryFixture() {
-  return { needsMe: 2, stuck: 1, stuckReason: "Fix the photo book export", new: 4, refining: 5, ready: 6, building: 3, inReview: 2 };
+  const MIN = 60_000;
+  return {
+    needsMe: 2, stuck: 1, stuckReason: "Fix the photo book export", new: 4, building: 3, inReview: 2,
+    queues: { machine: { queued: 2, oldestMs: 4 * MIN }, mac: { queued: 1, oldestMs: 2 * MIN }, vps: { queued: 0, oldestMs: null } },
+    late: null,
+  };
 }
 export function flowFixture() {
   const H = 60 * 60_000;

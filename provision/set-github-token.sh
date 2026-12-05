@@ -4,7 +4,7 @@
 # Run on your Mac, from this repo:  provision/set-github-token.sh
 #
 # The token is a fine-grained personal access token on chrismdp/seeitdone alone, with read-only
-# Issues and Pull requests. It is typed or pasted with hidden input, checked against GitHub
+# Issues, Pull requests and Actions. It is typed or pasted with hidden input, checked against GitHub
 # (GET /repos/chrismdp/seeitdone) and travels to chris-mini over ssh on standard input only:
 # never as an argument, never echoed, never in shell history or a local file. On chris-mini it
 # lands in /etc/factory-floor/github.env (root only, mode 600).
@@ -29,15 +29,15 @@ if [[ ! "$token" =~ ^[A-Za-z0-9_]+$ ]]; then
   exit 1
 fi
 
-# Check the token can read the repository before installing it. curl reads the header from
+# Check the token can read the repository's Actions runs (and so the repository) before installing it. curl reads the header from
 # its standard input (-K -), and printf is a shell builtin, so the token is never on any
 # process's command line.
 status="$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
   | curl -sS -o /dev/null -w '%{http_code}' --max-time 20 -K - \
       -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -H 'User-Agent: factory-floor' \
-      "https://api.github.com/repos/$repo" || true)"
+      "https://api.github.com/repos/$repo/actions/runs?per_page=1" || true)"
 case "$status" in
-  200) echo "GitHub: the token can read $repo." ;;
+  200) echo "GitHub: the token can read $repo and its Actions runs." ;;
   401)
     unset token
     echo "GitHub refused the token (HTTP 401): it is wrong, expired or revoked. Nothing changed." >&2
@@ -45,7 +45,7 @@ case "$status" in
     ;;
   403 | 404)
     unset token
-    echo "The token cannot see $repo (HTTP $status). Give it access to that repository, with Issues and Pull requests read-only. Nothing changed." >&2
+    echo "The token cannot see $repo (HTTP $status). Give it access to that repository, with Issues, Pull requests and Actions read-only. Nothing changed." >&2
     exit 1
     ;;
   000 | "")

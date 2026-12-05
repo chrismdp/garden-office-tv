@@ -57,7 +57,8 @@ const STILL_MAX = 4 * 1024 * 1024;
 const FORECAST_MS = 15 * 60_000;
 // The factory's queues on GitHub: read every 5 minutes, stale after 15 without a good read, so
 // the feed stays well inside the search limit Chris's account shares with the build factory.
-const FACTORY_MS = 5 * 60_000;
+// Every 2 minutes, so a machine.dev job queued past 10 minutes shows before machine.dev drops it at 15.
+const FACTORY_MS = 2 * 60_000;
 const FACTORY_STALE_MS = 15 * 60_000;
 // The factory's flow line: read every 15 minutes, stale after 30 without a good read.
 const FLOW_MS = 15 * 60_000;
@@ -297,6 +298,7 @@ export async function startFeed({
       ...head,
       needsMe: f.needsMe, stuck: f.stuck, stuckReason: f.stuckReason,
       queues: Object.fromEntries(STAGES.map((k) => [k, f[k]])),
+      runners: f.queues ?? null,
       // The lead time's red follows the flow's own freshness; the rest, the queues'.
       over: Object.fromEntries(FIGURES.map((k) => [k, over[k] && (k === "leadTime" ? githubConfigured : live)])),
       warning: live ? factoryWarning(figures, limits) : "",
@@ -319,7 +321,7 @@ export async function startFeed({
   // The stuck card reads live GitHub figures that are not stale, never the sample.
   function factoryFacts(t) {
     const v = factorySource.view(t);
-    return v.world && { fresh: githubConfigured && !v.stale, stuck: v.world.stuck, stuckReason: v.world.stuckReason, needs: v.world.needsMeItems ?? [] };
+    return v.world && { fresh: githubConfigured && !v.stale, stuck: v.world.stuck, stuckReason: v.world.stuckReason, needs: v.world.needsMeItems ?? [], late: v.world.late ?? null };
   }
 
   // The major news card reads a BBC News read that is not stale.
@@ -672,10 +674,10 @@ export async function startFeed({
   async function poll() {
     const t = now();
     // GitHub is asked alongside See It Done, and its answer awaited after the goals: the queues
-    // every 5 minutes, failures included, so a failing read is not retried every minute.
+    // every 2 minutes, failures included, so a failing read is not retried every minute.
     const factoryDue = factoryAskedAt == null || t - factoryAskedAt >= FACTORY_MS;
     if (factoryDue) factoryAskedAt = t;
-    const factoryAsked = !factoryDue ? null : githubConfigured ? fetchFactory(githubUrl, env.GITHUB_TOKEN) : Promise.resolve(factoryFixture());
+    const factoryAsked = !factoryDue ? null : githubConfigured ? fetchFactory(githubUrl, env.GITHUB_TOKEN, fetch, new Date(t)) : Promise.resolve(factoryFixture());
     factoryAsked?.catch(() => {}); // awaited below
     // The flow every 15 minutes, failures included, so a failing read is not retried every minute.
     const flowDue = flowAskedAt == null || t - flowAskedAt >= FLOW_MS;

@@ -244,14 +244,23 @@ def agents_waiting(sessions, now):
     return [a for _, a in out]
 
 
-def factory_work(r):
-    """A run on, or about, one of the See It Done factory's build/ branches: the factory mends those."""
-    return (r.get('head_branch') or '').startswith('build/') or 'build/' in (r.get('name') or '')
+# The See It Done factory's own steps on an issue or a pull request (FACTORY.md, rebuilt 5 December
+# 2026): the sweep starts them again, and the TV counts their stalls as stuck, so a failed one is not
+# a failed build. CI, deploy and the sweep itself still are.
+FACTORY_REPO = 'seeitdone'
+FACTORY_STEPS = {f'.github/workflows/{name}.yml' for name in ('spec', 'build', 'land', 'trace')}
 
 
-def is_build(r):
+def factory_work(r, repo):
+    """A run on, or about, one of the See It Done factory's build/ branches, or one of its steps."""
+    return ((r.get('head_branch') or '').startswith('build/') or 'build/' in (r.get('name') or '')
+            or 'build/' in (r.get('display_title') or '')
+            or (repo == FACTORY_REPO and (r.get('path') or '') in FACTORY_STEPS))
+
+
+def is_build(r, repo):
     path = r.get('path') or ''
-    return r.get('event') in BUILD_EVENTS and not path.startswith('dynamic/dependabot') and not factory_work(r)
+    return r.get('event') in BUILD_EVENTS and not path.startswith('dynamic/dependabot') and not factory_work(r, repo)
 
 
 def builds_failed(runs_by_repo, now):
@@ -261,7 +270,7 @@ def builds_failed(runs_by_repo, now):
     for repo, runs in runs_by_repo.items():
         latest = {}
         for r in runs:
-            if r.get('status') != 'completed' or r.get('conclusion') not in SETTLED or not is_build(r):
+            if r.get('status') != 'completed' or r.get('conclusion') not in SETTLED or not is_build(r, repo):
                 continue
             if r['workflow_id'] not in latest or r['created_at'] > latest[r['workflow_id']]['created_at']:
                 latest[r['workflow_id']] = r

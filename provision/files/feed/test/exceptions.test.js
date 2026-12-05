@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  MAX_SHOWN, londonTime, carRule, rainRule, decisionCards, stuckRule, factoryRule, needsCards,
+  MAX_SHOWN, londonTime, carRule, rainRule, decisionCards, stuckRule, factoryRule, queueRule, needsCards,
   exceptionsFrom, rankExceptions, forecastFrom, RANK,
 } from "../lib/exceptions.js";
 
@@ -160,6 +160,13 @@ test("factory: an issue stuck in the build factory raises a card with its title,
   assert.deepEqual(factoryRule({ factory: factory(1, "Deploy keeps failing"), now }), { id: "factory", rank: RANK.factory, text: "Factory stuck \u00b7 Deploy keeps failing", why: null });
   assert.deepEqual(factoryRule({ factory: factory(3, "Deploy keeps failing"), now }), { id: "factory", rank: RANK.factory, text: "Factory stuck \u00b7 Deploy keeps failing", why: "+2 more stuck" });
   assert.deepEqual(factoryRule({ factory: factory(2, null), now }).text, "Factory stuck", "no title to give");
+});
+
+test("queue: a machine.dev job queued over 10 minutes raises a card with its wait, its job and its run; only on fresh figures", () => {
+  const late = { name: "server", run: "Add a dark mode", waitMs: 12.5 * 60_000 };
+  assert.equal(queueRule({ factory: factory(0, null, { late: null }) }), null, "nothing late");
+  assert.deepEqual(queueRule({ factory: factory(0, null, { late }) }), { id: "queue", rank: RANK.queue, text: "machine.dev job queued 12 min", why: "server \u00b7 Add a dark mode" });
+  assert.equal(queueRule({ factory: { ...factory(0, null, { late }), fresh: false } }), null, "stale figures raise nothing");
 });
 
 test("needs you: a card for each item that needs Chris, in the order given, its title as the why", () => {

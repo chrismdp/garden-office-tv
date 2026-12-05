@@ -227,8 +227,21 @@ class BuildsFailed(unittest.TestCase):
                 path='.github/workflows/fix.yml'),
             run(9, 'failure', '2026-11-30T08:00:00Z', name='CI', head_branch='build/issue-312'),
             run(10, 'failure', '2026-11-30T08:00:00Z', name='Deploy'),
+            # Its steps on an issue, dispatched from main by the sweep, which starts them again.
+            run(11, 'failure', '2026-11-30T08:00:00Z', name='Build of issue 312', event_name='workflow_dispatch',
+                path='.github/workflows/build.yml'),
+            run(12, 'failure', '2026-11-30T08:00:00Z', name='Spec check of issue 313', event_name='workflow_dispatch',
+                path='.github/workflows/spec.yml'),
+            run(13, 'failure', '2026-11-30T08:00:00Z', name='Land or fix build/issue-312-part-1',
+                event_name='workflow_dispatch', path='.github/workflows/land.yml'),
+            run(14, 'failure', '2026-11-30T08:00:00Z', name='Sweep'),
         ]}, NOW)
-        self.assertEqual([b['what'] for b in out], ['Deploy'], "main's deploy still counts")
+        self.assertEqual(sorted(b['what'] for b in out), ['Deploy', 'Sweep'], "main's deploy and the sweep still count")
+
+    def test_a_build_workflow_elsewhere_still_counts(self):
+        out = builds_failed({'other': [run(1, 'failure', '2026-11-30T08:00:00Z', name='Build of issue 3',
+                                           event_name='workflow_dispatch', path='.github/workflows/build.yml')]}, NOW)
+        self.assertEqual([b['what'] for b in out], ['Build of issue 3'])
 
     def test_older_than_48_hours_is_left_out_and_newest_comes_first(self):
         out = builds_failed({

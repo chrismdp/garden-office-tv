@@ -100,7 +100,7 @@ test("no token appears in anything the page can fetch or in the logs", async () 
     assert.equal(state.ha.connected, false);
     assert.ok(gh.requests.every((r) => r.headers.authorization === `Bearer ${GITHUB_SECRET}`));
     assert.equal(state.factory.source, "live");
-    assert.equal(state.factory.queues.refining, 5);
+    assert.equal(state.factory.queues.new, 4);
     assert.equal(state.factory.flow.ready, true, "the flow's searches carried the token too");
     assert.ok(gh.requests.some((r) => r.params.q?.includes("is:merged")));
   } finally {

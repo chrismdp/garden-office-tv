@@ -143,9 +143,10 @@ function renderOffice(home) {
   setText(heater.querySelector(".l"), o?.heater?.on === false ? "Heater off" : "Heater");
 }
 
-// --- The build factory: one line above the portfolio, and the warning under it ------------
+// --- The build factory: one line above the portfolio, the warning and the runner queues under it
 function renderFactory(f) {
   renderFlow(f);
+  renderRunners(f);
   fitFactoryLines();
 }
 
@@ -201,6 +202,38 @@ function fitWarning() {
   line.style.fontSize = `${Math.max(WARNING_MIN_PX, Math.floor((WARNING_PX * line.clientWidth) / v.offsetWidth))}px`;
 }
 document.fonts.ready.then(fitWarning);
+
+// --- The factory's runner queues: "machine.dev 3 · 11 m • Mac 1 · 2 m • VPS 0 queued" ----------
+// The jobs waiting on each runner and how long the oldest has waited; machine.dev's in red past
+// 10 minutes, since machine.dev drops a job queued 15. No figures, no line. Too wide for the
+// column, it steps down like the usage line: a narrower gap, then a smaller type.
+const RUNNER_NAMES = [["machine", "machine.dev"], ["mac", "Mac"], ["vps", "VPS"]];
+const RUNNER_LATE_MS = 10 * 60_000;
+function renderRunners(f) {
+  const el = $("runners");
+  const r = f?.runners;
+  el.classList.toggle("dim", f?.source === "sample" || Boolean(f?.stale));
+  const html = !r ? "" : RUNNER_NAMES.map(([k, name]) => {
+    const q = r[k] ?? { queued: 0, oldestMs: null };
+    const wait = q.queued > 0 && Number.isFinite(q.oldestMs) ? ` · ${Math.floor(q.oldestMs / 60_000)} m` : "";
+    const late = k === "machine" && q.queued > 0 && q.oldestMs > RUNNER_LATE_MS;
+    return `<span class="${late ? "late" : ""}">${name} <span class="v">${q.queued}</span>${wait}</span>`;
+  }).join('<span class="sep">•</span>') + " queued";
+  if (el.dataset.html === html) return;
+  el.dataset.html = html;
+  el.innerHTML = html;
+  fitRunners();
+}
+function fitRunners() {
+  const el = $("runners");
+  el.classList.remove("tight");
+  el.style.removeProperty("--fit");
+  const over = () => el.scrollWidth > el.clientWidth;
+  if (!el.clientWidth || !over()) return;
+  el.classList.add("tight");
+  for (let fit = 0.99; over() && fit >= 0.8 - 0.001; fit -= 0.01) el.style.setProperty("--fit", fit.toFixed(2));
+}
+document.fonts.ready.then(fitRunners);
 
 // --- Claude's and Codex's usage: one line under the factory line --------------------------
 // "Claude 46% · week 83% • Codex week 38%": each tool's 5-hour session, then its week, a window

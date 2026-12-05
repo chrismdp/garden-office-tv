@@ -67,7 +67,8 @@ function demoMarkets(now) {
 }
 
 // The factory line in both its colours: fewer changes in the last 24 hours than the week's daily
-// average (red), and a lead time faster than the week's (green).
+// average (red), and a lead time faster than the week's (green). Under it the runner queues, with
+// a machine.dev job queued long enough to show red.
 function demoFactory() {
   const today = { leadTimeMs: 6 * H, merged: 3 };
   const week = { leadTimeMs: 9 * H, merged: 147 };
@@ -76,6 +77,7 @@ function demoFactory() {
   return {
     source: "live", stale: false, ready: true,
     warning: "",
+    runners: { machine: { queued: 3, oldestMs: 11 * MIN }, mac: { queued: 1, oldestMs: 2 * MIN }, vps: { queued: 0, oldestMs: null } },
     flow: {
       stale: false, ready: true,
       today: shown(today),

@@ -1,38 +1,49 @@
-// The See It Done build factory, read straight from GitHub (chrismdp/seeitdone). Every minute:
-// what waits on Chris, what is stuck, and the five stages an issue moves through, each an issue
-// search read for its total_count only, plus one list of open pull requests. Every 15 minutes:
-// the flow, how long an issue takes from opened to done and how many pull requests merged,
-// over the last 24 hours and the last 7 days. Once a day: the same over the last 365 days.
-// Read-only, with a fine-grained token that can see that one
-// repository. Below that, each figure's control limit from an hourly sample of the figures, and
+// The See It Done build factory, read straight from GitHub (chrismdp/seeitdone), as rebuilt on
+// 5 December 2026 (its FACTORY.md). Every minute: what waits on Chris, what is stuck, the three
+// stages an issue moves through, and the queue on each kind of runner. Every 15 minutes: the
+// flow, how long an issue takes from opened to done and how many pull requests merged, over the
+// last 24 hours and the last 7 days. Once a day: the same over the last 365 days.
+// Read-only, with a fine-grained token that can see that one repository (issues, pull requests
+// and Actions). Below that, each figure's control limit from an hourly sample of the figures, and
 // the warning line when a stage piles up past its own.
 import fs from "node:fs";
 export const GITHUB_API = "https://api.github.com";
 const REPO = "chrismdp/seeitdone";
 
-// What waits on Chris: the counts of these searches added together. The factory assigns him
-// on every ask and unassigns him when he answers. Never @mentions: they never clear. GitHub's
-// search insists on is:issue or is:pr, so what is assigned is two searches.
-const NEEDS_ME = [
-  "is:issue is:open assignee:chrismdp",
-  "is:pr is:open assignee:chrismdp",
-];
+// What waits on Chris: issues and pull requests labelled needs-chris, the factory's one signal
+// for a question only he can answer. Search insists on is:issue or is:pr, so it is two searches.
+const NEEDS_LABEL = "needs-chris";
+const NEEDS_ME = [`is:issue is:open label:${NEEDS_LABEL}`, `is:pr is:open label:${NEEDS_LABEL}`];
 // What needs Chris is also listed, the latest updated first, as many as the board has cards.
 const NEEDS_SHOWN = 3;
-// The stages an issue moves through, in order, as the screen names them.
-export const STAGES = ["new", "refining", "ready", "building", "inReview"];
-const STAGE_NAMES = { new: "New", refining: "Refining", ready: "Ready", building: "Building", inReview: "In review" };
-const STAGE_SEARCH = {
-  new: "is:issue is:open -label:build -label:later -label:stuck comments:0",
-  refining: "is:issue is:open -label:build -label:later -label:stuck comments:>0",
-  ready: "is:issue is:open label:build -label:working",
-  building: "is:issue is:open label:working",
-};
-// The oldest stuck issue comes first, for its title.
-const STUCK = "is:issue is:open label:stuck";
-// Open pull requests on the factory's build/ branches: in review or being fixed. Search cannot
-// match a branch prefix, so the list is read and filtered here.
+// The stages an issue moves through, in order, as the screen names them: new (waiting for the
+// spec check), building (labelled build, no pull request open for it yet) and in review (an open
+// pull request on a build/ branch, until it merges).
+export const STAGES = ["new", "building", "inReview"];
+const STAGE_NAMES = { new: "New", building: "Building", inReview: "In review" };
+const NEW_SEARCH = `is:issue is:open -label:build -label:later -label:${NEEDS_LABEL}`;
+const BUILD_SEARCH = `is:issue is:open label:build -label:${NEEDS_LABEL}`;
+// Search cannot match a branch prefix, so the open pull requests are read and filtered here.
 const BUILD_BRANCH = "build/";
+const branchIssue = (ref) => /^build\/issue-(\d+)(?:-|$)/.exec(String(ref ?? ""))?.[1];
+// Stuck: an issue labelled build with no workflow run about it in the last 30 minutes (none
+// started, none still going), or a pull request whose latest land.yml run failed. The sweep
+// restarts stalled work every 15 minutes, so 30 minutes is two sweeps that did not.
+const QUIET_MS = 30 * 60_000;
+const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
+// Which issue a run is about: its branch (build/issue-N-part-K), or its name ("Build of issue N",
+// "Spec check of issue N", "Land or fix build/issue-N-part-K").
+const runIssue = (r) => branchIssue(r?.head_branch) ?? /\bissue[ -](\d+)\b/i.exec(String(r?.display_title ?? ""))?.[1];
+const landBranch = (r) => /^Land or fix (\S+)/.exec(String(r?.display_title ?? ""))?.[1] ?? r?.head_branch;
+// The runners whose queues the screen shows, by a job's runs-on labels. machine.dev drops a job
+// still queued at 15 minutes, so one queued over 10 is late.
+export const RUNNERS = ["machine", "mac", "vps"];
+const runnerOf = (labels) => labels.some((l) => String(l).startsWith("machine/")) ? "machine"
+  : labels.includes("macOS") ? "mac" : labels.includes("vps-build") ? "vps" : null;
+const WAITING = new Set(["queued", "pending", "requested"]);
+export const LATE_MS = 10 * 60_000;
+// The most active runs whose jobs are read each minute.
+const MOST_RUNS = 40;
 
 const headers = (token) => ({
   Accept: "application/vnd.github+json",
@@ -56,43 +67,85 @@ async function getJson(url, what, token, fetchImpl) {
 
 const searchUrl = (base, query, params) => `${base}/search/issues?q=${encodeURIComponent(`${query} repo:${REPO}`)}&${params}`;
 
-async function search(base, token, fetchImpl, query, { oldestFirst = false, latest = 0 } = {}) {
-  const order = oldestFirst ? "&sort=created&order=asc" : latest ? "&sort=updated&order=desc" : "";
-  const body = await getJson(searchUrl(base, query, `per_page=${latest || 1}${order}`), "search", token, fetchImpl);
+async function search(base, token, fetchImpl, query, { latest = 0, all = false } = {}) {
+  const order = latest ? "&sort=updated&order=desc" : all ? "&sort=created&order=asc" : "";
+  const body = await getJson(searchUrl(base, query, `per_page=${all ? 100 : latest || 1}${order}`), "search", token, fetchImpl);
   if (!Number.isInteger(body?.total_count)) throw new Error("GitHub search has no total_count");
   return body;
 }
 
-// {needsMe, stuck, stuckReason, new, refining, ready, building, inReview}: the requests run
+// {needsMe, needsMeItems, stuck, stuckReason, new, building, inReview, queues}: the requests run
 // together, and any one failing fails the lot, so the figures always come from one moment.
-export async function fetchFactory(baseUrl, token, fetchImpl = fetch) {
+// queues: {machine, mac, vps}, each {queued, oldestMs}, and late: the machine.dev job queued
+// longest when over 10 minutes, {name, run, waitMs}, or null.
+export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new Date()) {
   const base = baseUrl.replace(/\/+$/, "");
-  const count = async (query) => (await search(base, token, fetchImpl, query)).total_count;
-  const pulls = async () => {
-    const list = await getJson(`${base}/repos/${REPO}/pulls?state=open&per_page=100`, "pull requests", token, fetchImpl);
-    if (!Array.isArray(list)) throw new Error("GitHub pull requests has no list");
-    return list.filter((p) => String(p?.head?.ref ?? "").startsWith(BUILD_BRANCH)).length;
+  const t = now.getTime();
+  const list = async (path, what, key) => {
+    const body = await getJson(`${base}/repos/${REPO}/${path}`, what, token, fetchImpl);
+    const items = key ? body?.[key] : body;
+    if (!Array.isArray(items)) throw new Error(`GitHub ${what} has no list`);
+    return items;
   };
-  const [assigned, stuck, fresh, refining, ready, building, inReview] = await Promise.all([
+  const runs = (params) => list(`actions/runs?per_page=100&${params}`, "workflow runs", "workflow_runs");
+  const since = new Date(t - QUIET_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const [needs, fresh, toBuild, pulls, recent, queuedRuns, runningRuns, lands] = await Promise.all([
     Promise.all(NEEDS_ME.map((q) => search(base, token, fetchImpl, q, { latest: NEEDS_SHOWN }))),
-    search(base, token, fetchImpl, STUCK, { oldestFirst: true }),
-    count(STAGE_SEARCH.new),
-    count(STAGE_SEARCH.refining),
-    count(STAGE_SEARCH.ready),
-    count(STAGE_SEARCH.building),
-    pulls(),
+    search(base, token, fetchImpl, NEW_SEARCH),
+    search(base, token, fetchImpl, BUILD_SEARCH, { all: true }),
+    list("pulls?state=open&per_page=100", "pull requests"),
+    runs(`created=${encodeURIComponent(`>=${since}`)}`),
+    runs("status=queued"),
+    runs("status=in_progress"),
+    list("actions/workflows/land.yml/runs?per_page=100", "workflow runs", "workflow_runs"),
   ]);
-  const first = stuck.items?.[0]?.title;
-  const needsMeItems = assigned.flatMap((body) => body.items ?? [])
+  const active = [...new Map([...queuedRuns, ...runningRuns].map((r) => [r.id, r])).values()].slice(0, MOST_RUNS);
+  const jobs = (await Promise.all(active.map((r) => list(`actions/runs/${r.id}/jobs?per_page=100`, "jobs", "jobs")
+    .then((js) => js.map((j) => ({ ...j, run: String(r.display_title ?? r.name ?? "") })))))).flat();
+
+  const buildPulls = pulls.filter((p) => String(p?.head?.ref ?? "").startsWith(BUILD_BRANCH));
+  const labelled = (x) => (x?.labels ?? []).some((l) => (l?.name ?? l) === NEEDS_LABEL);
+  const withPull = new Set(buildPulls.map((p) => branchIssue(p.head.ref)).filter(Boolean));
+  const waitingPull = new Set(buildPulls.filter(labelled).map((p) => branchIssue(p.head.ref)).filter(Boolean));
+  // An issue is busy while a run about it started in the last 30 minutes or is still going.
+  const busy = new Set([...recent, ...active].filter((r) => r.status !== "completed" || Date.parse(r.created_at) >= t - QUIET_MS)
+    .map(runIssue).filter(Boolean));
+  const issues = toBuild.items ?? [];
+  const stuckIssues = issues.filter((i) => !busy.has(String(i.number)) && !waitingPull.has(String(i.number)));
+  const latestLand = new Map();
+  for (const r of lands) {
+    const b = landBranch(r);
+    if (b && (!latestLand.has(b) || String(r.created_at) > String(latestLand.get(b).created_at))) latestLand.set(b, r);
+  }
+  const stuckPulls = buildPulls.filter((p) => !labelled(p) && FAILED.has(latestLand.get(p.head.ref)?.conclusion));
+  const stuck = [...stuckIssues, ...stuckPulls].sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")));
+
+  const queues = Object.fromEntries(RUNNERS.map((k) => [k, { queued: 0, oldestMs: null }]));
+  let late = null;
+  for (const j of jobs) {
+    const k = runnerOf((j.labels ?? []).map(String));
+    if (!k || !WAITING.has(j.status)) continue;
+    const wait = t - Date.parse(j.created_at);
+    const q = queues[k];
+    q.queued += 1;
+    if (Number.isFinite(wait) && (q.oldestMs == null || wait > q.oldestMs)) q.oldestMs = wait;
+    if (k === "machine" && wait > LATE_MS && !(late && late.waitMs >= wait)) late = { name: String(j.name ?? ""), run: j.run, waitMs: wait };
+  }
+
+  const needsMeItems = needs.flatMap((body) => body.items ?? [])
     .sort((a, b) => String(b?.updated_at ?? "").localeCompare(String(a?.updated_at ?? "")))
     .slice(0, NEEDS_SHOWN)
     .map((i) => ({ number: i.number, title: String(i.title ?? "") }));
   return {
-    needsMe: assigned.reduce((sum, body) => sum + body.total_count, 0),
+    needsMe: needs.reduce((sum, body) => sum + body.total_count, 0),
     needsMeItems,
-    stuck: stuck.total_count,
-    stuckReason: stuck.total_count > 0 && first ? String(first) : null,
-    new: fresh, refining, ready, building, inReview,
+    stuck: stuck.length,
+    stuckReason: stuck.length ? String(stuck[0].title ?? "") || null : null,
+    new: fresh.total_count,
+    building: issues.filter((i) => !withPull.has(String(i.number))).length,
+    inReview: buildPulls.length,
+    queues,
+    late,
   };
 }
 
@@ -331,21 +384,22 @@ export function mergedBehind(today, week) {
 // mean plus three standard deviations. One sample of the figures an hour, kept 14 days, gives
 // each its limit once it has a day of samples.
 
-// The figures sampled: the five stages, what waits on Chris, and the 7-day lead time (ms).
+// The figures sampled: the three stages, what waits on Chris, and the 7-day lead time (ms).
 export const FIGURES = [...STAGES, "needsMe", "leadTime"];
 const SAMPLE_MS = H;
 const WINDOW_MS = 14 * 24 * SAMPLE_MS;
 const MIN_SAMPLES = 24;
-// An older file's figures whose search is unchanged, by their new names. Its needs me (which
-// counted review requests) and refining (which counted every issue not yet ready) changed
-// meaning, so they are dropped rather than give a wrong limit.
-const CARRIED_OVER = { readyToBuild: "ready", building: "building", inReview: "inReview" };
+// Samples carry the version of the figures' meaning. An older file keeps only the figures whose
+// meaning is unchanged, rather than give a wrong limit: before the factory's rebuild of 5 December
+// 2026 (no version), in review and the lead time; older still (readyToBuild), in review.
+const VERSION = 2;
+const CARRIED_OVER = (s) => (s.v === VERSION ? FIGURES : "readyToBuild" in s ? ["inReview"] : ["inReview", "leadTime"]);
 
 // One sample of the figures an hour, kept for 14 days.
 export function recordFactorySample(history, t, figures) {
   const last = history[history.length - 1];
   if (last && t - last.t < SAMPLE_MS) return history;
-  const sample = { t, ...Object.fromEntries(FIGURES.map((k) => [k, figures[k] ?? null])) };
+  const sample = { t, v: VERSION, ...Object.fromEntries(FIGURES.map((k) => [k, figures[k] ?? null])) };
   return [...history.filter((s) => s.t > t - WINDOW_MS), sample];
 }
 
@@ -357,10 +411,9 @@ export function migrateFactoryHistory(raw) {
   const out = [];
   for (const s of raw) {
     if (!s || typeof s !== "object" || !Number.isFinite(s.t)) continue;
-    const old = "readyToBuild" in s;
-    const sample = { t: s.t };
-    for (const [from, to] of old ? Object.entries(CARRIED_OVER) : FIGURES.map((k) => [k, k])) {
-      if (s[from] === null || Number.isFinite(s[from])) sample[to] = s[from];
+    const sample = { t: s.t, v: VERSION };
+    for (const k of CARRIED_OVER(s)) {
+      if (s[k] === null || Number.isFinite(s[k])) sample[k] = s[k];
     }
     out.push(sample);
   }

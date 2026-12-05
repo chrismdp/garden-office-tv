@@ -66,7 +66,9 @@ export const SCENARIOS = {
   }),
   // The car rule looks at the time of day: this scene is set on a winter evening.
   car: () => ({ now: new Date("2026-01-15T22:30:00Z"), home: home({ plug: "EV Disconnected" }) }),
-  // Two issues labelled stuck in the build factory: the oldest's title, and one more.
+  // A machine.dev job queued 12 minutes, three before machine.dev drops it.
+  queue: (now) => ({ now, factory: { fresh: true, late: { name: "server", run: "Add a dark mode to the settings page", waitMs: 12 * MIN } } }),
+  // Two pieces of work stuck in the build factory: the oldest's title, and one more.
   factory: (now) => ({ now, factory: { fresh: true, stuck: 2, stuckReason: "Goals migration fails on the live database" } }),
   stuck: (now) => ({
     now,
