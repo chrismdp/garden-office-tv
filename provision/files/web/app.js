@@ -167,7 +167,7 @@ function fitFactoryLines() {
 document.fonts.ready.then(fitFactoryLines);
 
 // The line: the changes merged and the lead time (the feed's words, "5 h") over the last
-// 24 hours, 7 days and 365 days, a faint dash when there is none. The 24 hours' lead time is
+// 24 hours and the 7 days, a faint dash when there is none. The 24 hours' lead time is
 // green when shorter than the 7 days', red when longer; its changes are red when fewer than the
 // 7 days' daily average. Under it, the feed's warning line, empty when no stage is piling up.
 function renderFlow(f) {
@@ -204,28 +204,31 @@ function fitWarning() {
 }
 document.fonts.ready.then(fitWarning);
 
-// --- The factory's workers: "Running machine.dev 7/10 · 1 queued 11 m • Mac 1 • VPS 1" ----
-// The jobs running on each runner, machine.dev's out of the jobs it runs at once, and any waiting
-// with how long the oldest has waited; machine.dev's in red when one has waited past 10 minutes,
-// since machine.dev drops a job queued 15. No figures, no line.
-const RUNNER_NAMES = [["machine", "machine.dev"], ["mac", "Mac"], ["vps", "VPS"]];
+// --- What the factory is doing: "Building 4/6 • Workers 7/10 · 1 queued 11 m" --------------
+// The builds and fixes going, out of the sweep's limit; the machine.dev workers running, out of the
+// jobs it runs at once, and any queued there, with the oldest wait once past 10 minutes, in red,
+// since machine.dev drops a job queued 15. The Mac and the VPS only when a job waits for one (a busy
+// one has its own card). No figures, no line.
 const RUNNER_LATE_MS = 10 * 60_000;
 function renderRunners(f) {
+  const v = (x) => `<span class="v">${x}</span>`;
+  const of = (n) => (Number.isFinite(n) ? `/${n}` : "");
+  const queued = (q, name) => {
+    const late = q.queued > 0 && q.oldestMs > RUNNER_LATE_MS;
+    return `<span class="${late ? "late" : ""}">${name}${v(q.queued)} queued${late ? ` ${Math.floor(q.oldestMs / 60_000)} m` : ""}</span>`;
+  };
+  const parts = [];
+  if (Number.isInteger(f?.buildsFixes)) parts.push(`Building ${v(f.buildsFixes)}${of(f.limits?.starts)}`);
   const r = f?.runners;
-  const html = !r ? "" : "Running " + RUNNER_NAMES.map(([k, name]) => {
-    const q = r[k] ?? {};
-    const of = k === "machine" && Number.isFinite(f.limits?.machine) ? `/${f.limits.machine}` : "";
-    const waiting = q.queued > 0 ? ` · ${q.queued} queued${Number.isFinite(q.oldestMs) ? ` ${Math.floor(q.oldestMs / 60_000)} m` : ""}` : "";
-    const late = k === "machine" && q.queued > 0 && q.oldestMs > RUNNER_LATE_MS;
-    return `<span class="${late ? "late" : ""}">${name} <span class="v">${q.running ?? 0}</span>${of}${waiting}</span>`;
-  }).join('<span class="sep">•</span>');
-  setFitted($("runners"), html, f);
+  if (r?.machine) parts.push(`Workers ${v(r.machine.running ?? 0)}${of(f.limits?.machine)}${r.machine.queued > 0 ? ` · ${queued(r.machine, "")}` : ""}`);
+  for (const [k, name] of [["mac", "Mac "], ["vps", "VPS "]]) if (r?.[k]?.queued > 0) parts.push(queued(r[k], name));
+  setFitted($("runners"), parts.join('<span class="sep">•</span>'), f);
 }
 
-// --- The factory's state: "Builds 2/6 • 11 issues · oldest PR 13 h • 1 held • Sweep 11:19" -----
-// Builds and fixes queued or running against the sweep's limit on them; the open issues and the oldest
-// open pull request's age; the issues held behind another on purpose; when the sweep last ran, in
-// red when it has not run for 20 minutes while a pull request is open. No figures, no line.
+// --- The factory's backlog: "14 issues • oldest PR 13 h • 2 held" --------------------------
+// The open issues and the oldest open pull request's age; the issues held behind another on
+// purpose, when there are any; and, only when it has not run for 20 minutes while a pull request is
+// open, "No sweep since 11:19" in red. No figures, no line.
 const age = (ms) => {
   const m = Math.floor(ms / 60_000);
   return m < 60 ? `${m} m` : m < 48 * 60 ? `${Math.floor(m / 60)} h` : `${(m / 1440).toFixed(1)} d`;
@@ -233,10 +236,10 @@ const age = (ms) => {
 function renderFactoryState(f) {
   const v = (x) => `<span class="v">${x}</span>`;
   const parts = [];
-  if (Number.isInteger(f?.buildsFixes)) parts.push(`Builds ${v(f.buildsFixes)}${Number.isFinite(f.limits?.starts) ? `/${f.limits.starts}` : ""}`);
-  if (Number.isInteger(f?.openIssues)) parts.push(`${v(f.openIssues)} issues${Number.isFinite(f.oldestPullMs) ? ` · oldest PR ${v(age(f.oldestPullMs))}` : ""}`);
-  if (Number.isInteger(f?.held)) parts.push(`${v(f.held)} held`);
-  if (f?.sweepAt) parts.push(`<span class="${f.sweepLate ? "late" : ""}">Sweep ${v(clockText(new Date(f.sweepAt)))}</span>`);
+  if (Number.isInteger(f?.openIssues)) parts.push(`${v(f.openIssues)} issues`);
+  if (Number.isFinite(f?.oldestPullMs)) parts.push(`oldest PR ${v(age(f.oldestPullMs))}`);
+  if (f?.held > 0) parts.push(`${v(f.held)} held`);
+  if (f?.sweepAt && f.sweepLate) parts.push(`<span class="late">No sweep since ${v(clockText(new Date(f.sweepAt)))}</span>`);
   setFitted($("factory-state"), parts.join('<span class="sep">•</span>'), f);
 }
 
