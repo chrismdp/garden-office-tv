@@ -231,11 +231,13 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
 }
 
 // --- Changes to the factory's own workflows ----------------------------------------------------
-// A merged pull request that changes any file under .github/workflows/ is the factory being
-// worked on, not work through it: it is left out of the merges, and an issue it closed is left
-// out of the lead time. What each pull request changed, and which pull request closed each
+// A merged pull request that changes any file under .github/workflows/ or .github/factory/, or
+// changes only files under .github/, is the factory being worked on, not work through it (Chris,
+// 5 December 2026): it is left out of the merges, and an issue it closed is left out of the lead
+// time. What each pull request changed, and which pull request closed each
 // issue, never changes once merged and closed, so each is asked once and kept in a file.
-const WORKFLOWS = ".github/workflows/";
+const FACTORY_DIRS = [".github/workflows/", ".github/factory/"];
+const GITHUB_DIR = ".github/";
 // An issue's closing pull request: one in this repository, merged within 10 minutes of the
 // close, the nearest if there are several. An issue with none (closed by hand) stays in.
 const CLOSE_WITHIN_MS = 10 * 60_000;
@@ -279,7 +281,8 @@ export function workflowLookups({ baseUrl, token, fetchImpl = fetch, file = null
   const nothing = async () => {};
   const touchesWorkflows = (number, before = nothing) => once(`pr ${number}`, "prs", number, async () => {
     const files = await pages(`pulls/${number}/files`, "pull request files", before);
-    return files.some((f) => [f?.filename, f?.previous_filename].some((name) => String(name ?? "").startsWith(WORKFLOWS)));
+    const names = files.flatMap((f) => [f?.filename, f?.previous_filename]).filter((n) => n != null).map(String);
+    return names.some((n) => FACTORY_DIRS.some((d) => n.startsWith(d))) || (names.length > 0 && names.every((n) => n.startsWith(GITHUB_DIR)));
   });
   const closingPr = (issue, before) => once(`issue ${issue.number}`, "issues", issue.number, async () => {
     const closedAt = Date.parse(issue.closed_at);

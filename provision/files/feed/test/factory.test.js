@@ -383,7 +383,7 @@ test("fetchFlow fails on an HTTP error, naming the status and never the token", 
 const tempFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "workflow-prs-")), "workflow-prs.json");
 const lookupsOf = (gh) => gh.requests.filter((r) => /\/(files|timeline)$/.test(r.path)).map((r) => r.path);
 
-test("fetchFlow leaves out pull requests that change .github/workflows/, and issues they closed; an issue with no closing pull request stays in", async () => {
+test("fetchFlow leaves out pull requests that change .github/workflows/ or .github/factory/ or only .github/, and issues they closed; an issue with no closing pull request stays in", async () => {
   const now = new Date("2026-12-01T12:00:00Z");
   const gh = await startFakeGithub({
     closed: [
@@ -391,8 +391,12 @@ test("fetchFlow leaves out pull requests that change .github/workflows/, and iss
       closedIssue("2026-12-01T10:00:02Z", 40, 11), // closed by #21, a workflow change
       closedIssue("2026-12-01T11:00:00Z", 6, 12), // closed by hand
     ],
-    merged: [mergedPull("2026-12-01T09:00:00Z", 20), mergedPull("2026-12-01T10:00:00Z", 21), mergedPull("2026-12-01T10:30:00Z", 22)],
-    files: { 20: ["app/page.tsx"], 21: ["app/x.ts", ".github/workflows/build.yml"], 22: [".github/workflows/fix.yml"] },
+    merged: [mergedPull("2026-12-01T09:00:00Z", 20), mergedPull("2026-12-01T10:00:00Z", 21), mergedPull("2026-12-01T10:30:00Z", 22),
+      mergedPull("2026-12-01T10:40:00Z", 23), mergedPull("2026-12-01T10:50:00Z", 24), mergedPull("2026-12-01T10:55:00Z", 25)],
+    files: {
+      20: ["app/page.tsx"], 21: ["app/x.ts", ".github/workflows/build.yml"], 22: [".github/workflows/fix.yml"],
+      23: [".github/factory/sweep.sh"], 24: [".github/CODEOWNERS"], 25: ["app/y.ts", ".github/factory/factory.awml.yaml"],
+    },
     timelines: { 10: [mentionedBy(20, "2026-12-01T09:00:00Z")], 11: [mentionedBy(21, "2026-12-01T10:00:00Z")] },
   });
   try {

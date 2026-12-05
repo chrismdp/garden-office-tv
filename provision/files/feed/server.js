@@ -141,9 +141,9 @@ export async function startFeed({
   let flowInFlight = Promise.resolve();
   const yearPauseMs = Number(env.GITHUB_PAUSE_MS ?? YEAR_PAUSE_MS);
   // Which merged pull requests changed the factory's own workflows, and which closed each issue:
-  // one record the flow and the year share, kept in workflow-prs.json.
+  // one record the flow and the year share, kept in factory-prs.json.
   const lookups = githubConfigured
-    ? workflowLookups({ baseUrl: githubUrl, token: env.GITHUB_TOKEN, file: stateDir ? path.join(stateDir, "workflow-prs.json") : null })
+    ? workflowLookups({ baseUrl: githubUrl, token: env.GITHUB_TOKEN, file: stateDir ? path.join(stateDir, "factory-prs.json") : null })
     : null;
   // BBC News, read every 5 minutes when NEWS_URL is set: the last good read stays up, stale
   // after 15 minutes. news.json keeps which story leads and since when, so a restart does not
