@@ -33,6 +33,7 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
     failWith: null, // an HTTP status to answer every request with, or null
     failListsWith: null, // an HTTP status to answer the closed and merged searches with, or null
     failLookupsWith: null, // an HTTP status to answer the files and timeline requests with, or null
+    failFilesWith: null, // an HTTP status to answer the file contents requests with, or null
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://github.test");
@@ -95,6 +96,7 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
     if (commit) return fake.commits[commit[1]] ? send(200, { sha: commit[1], commit: { committer: { date: fake.commits[commit[1]] } } }) : send(404, { message: "Not Found" });
     if (url.pathname === "/repos/chrismdp/seeitdone/actions/workflows/sweep.yml/runs") return send(200, { total_count: fake.sweeps.length, workflow_runs: fake.sweeps.slice(0, 1) });
     const content = /^\/repos\/chrismdp\/seeitdone\/contents\/(.+)$/.exec(url.pathname);
+    if (content && fake.failFilesWith) return send(fake.failFilesWith, { message: "Resource not accessible by personal access token" });
     if (content) return send(200, { path: content[1], encoding: "base64", content: Buffer.from(fake.factoryFiles[content[1]] ?? "").toString("base64") });
     if (url.pathname === "/repos/chrismdp/seeitdone/actions/workflows/land.yml/runs") return send(200, { total_count: fake.lands.length, workflow_runs: fake.lands });
     const jobsOf = /^\/repos\/chrismdp\/seeitdone\/actions\/runs\/(\d+)\/jobs$/.exec(url.pathname);

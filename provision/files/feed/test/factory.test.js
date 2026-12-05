@@ -235,6 +235,9 @@ test("fetchFactory: what is held behind another issue, the open issues, the olde
     gh.factoryFiles = {};
     const quiet = await fetchFactory(gh.url, TOKEN, fetch, NOW);
     assert.deepEqual([quiet.sweepLate, quiet.oldestPullMs, quiet.limits], [false, null, { starts: null, machine: null }], "no pull request open: never late");
+    gh.failFilesWith = 403;
+    const noContents = await fetchFactory(gh.url, TOKEN, fetch, NOW);
+    assert.deepEqual([noContents.limits, noContents.held], [{ starts: null, machine: null }, 2], "a token that cannot read files loses only the limits");
   } finally {
     await gh.close();
   }

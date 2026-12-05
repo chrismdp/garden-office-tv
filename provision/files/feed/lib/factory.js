@@ -112,9 +112,15 @@ export async function fetchFactory(baseUrl, token, fetchImpl = fetch, now = new 
   };
   const runs = (params) => list(`actions/runs?per_page=100&${params}`, "workflow runs", "workflow_runs");
   const since = new Date(t - QUIET_MS).toISOString().replace(/\.\d{3}Z$/, "Z");
+  // The limits only add an "of": a file that cannot be read (a token without Contents access)
+  // leaves them out and fails nothing else.
   const file = async (path) => {
-    const body = await getJson(`${base}/repos/${REPO}/contents/${path}`, "factory file", token, fetchImpl);
-    return typeof body?.content === "string" ? Buffer.from(body.content, "base64").toString("utf8") : "";
+    try {
+      const body = await getJson(`${base}/repos/${REPO}/contents/${path}`, "factory file", token, fetchImpl);
+      return typeof body?.content === "string" ? Buffer.from(body.content, "base64").toString("utf8") : "";
+    } catch {
+      return "";
+    }
   };
   const comments = async (number) => {
     const all = [];
