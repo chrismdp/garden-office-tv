@@ -4,7 +4,7 @@ How to set up the Garden Office TV, connect it to your services, and test it. Fo
 
 ## Provisioning
 
-`provision/apply.sh` sets up chris-mini from this Mac: kiosk (cage and Chromium), the feed and watchdog services, the world page, the door video decoder (go2rtc from its official release, checked against its pinned SHA-256; ffmpeg; libva-utils for `vainfo`), UxPlay AirPlay receiver named "Garden Office TV" (1.74, built on the box from a pinned upstream commit by `provision/files/uxplay/PKGBUILD`; screen mirroring, and with `-hls` video cast from the YouTube app, H.264 up to 720p), the Spotify Connect receiver (librespot from the Arch repos), Avahi, grim and rsync (for the photos). Rerunning it on a finished box changes nothing. Capture the live display with:
+`provision/apply.sh` sets up chris-mini from this Mac: kiosk (cage and Chromium), the feed and watchdog services, the world page, the door video decoder (go2rtc from its official release, checked against its pinned SHA-256; ffmpeg; libva-utils for `vainfo`), UxPlay AirPlay receiver named "Garden Office TV" (1.74, built on the box from a pinned upstream commit by `provision/files/uxplay/PKGBUILD`; screen mirroring, and with `-hls` video cast from the YouTube app, H.264 up to 720p), the Spotify Connect receiver (librespot from the Arch repos), the Assist voice satellite (linux-voice-assistant at a pinned commit), Avahi, grim and rsync (for the photos). Rerunning it on a finished box changes nothing. Capture the live display with:
 
 ```
 ssh chris-mini 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim -' > screen.png
@@ -33,6 +33,10 @@ The feed reads three services with tokens kept on chris-mini in `/etc/factory-fl
 1. **Home Assistant.** Make the token: open your Home Assistant (for example `http://homeassistant.local:8123`), click your name at the bottom left (your profile), open the **Security** tab, scroll to **Long-lived access tokens** and click **Create token**. Name it `Factory Floor`. Copy the token; Home Assistant shows it only once. Then run `provision/set-ha-token.sh`, paste the token when asked (nothing shows as you paste) and press Return. The script puts it in `/etc/factory-floor/ha.env`, restarts the feed, and waits until it says `Home Assistant: connected.` Within a few seconds the sky, weather, house and office show your real ones, and the door camera connects in the background.
 2. **See It Done.** With a read-only token, run `provision/set-sid-token.sh https://<see-it-done-address>` the same way. The `Sample data` mark goes away at the next poll.
 3. **GitHub**, for the build factory's figures. Make a fine-grained personal access token on GitHub (**Settings**, **Developer settings**, **Fine-grained tokens**, **Generate new token**): name it `Factory Floor`, give it access to `chrismdp/seeitdone` only, with **Issues**, **Pull requests** and **Actions** read-only and nothing else. Then run `provision/set-github-token.sh` and paste it when asked (nothing shows as you paste). The script checks the token can read the repository before it installs anything, puts it on chris-mini in `/etc/factory-floor/github.env` (root only), restarts the feed, and waits until it says `GitHub: the factory's queues are live on screen.`
+
+## Voice
+
+With a USB microphone plugged into chris-mini and provisioning run, Home Assistant offers a new ESPHome device, `Garden Office TV`, under **Settings**, **Devices & services**, **Discovered**. Click **Add** and follow the voice set-up: it picks the wake word and the Assist pipeline (speech-to-text, the conversation agent and text-to-speech). Say the wake word ("Okay Nabu" unless you chose another) and ask something; the reply plays through the TV.
 
 ## Photos
 

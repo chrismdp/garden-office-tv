@@ -72,6 +72,7 @@ packages=(
   ffmpeg libva-utils # the door video: decode H.265, encode H.264 on the GPU; vainfo
   gst-rtsp-server # rtspclientsink: AirPlay pictures published to go2rtc for the page
   librespot # Spotify Connect: the TV as a speaker in the Spotify app (factory-floor-spotify)
+  mpv uv # the voice satellite: libmpv plays its replies; uv brings its own Python (factory-floor-voice)
 )
 mapfile -t missing < <(pacman -T "${packages[@]}" || true)
 if [ "${#missing[@]}" -gt 0 ]; then
@@ -220,6 +221,36 @@ file_changed=0
 install_file "$files/systemd/factory-floor-spotify.service" /etc/systemd/system/factory-floor-spotify.service 644
 [ "$file_changed" -eq 1 ] && { spotify_restart=1; daemon_reload=1; }
 
+# The voice satellite for Home Assistant Assist: linux-voice-assistant at a pinned commit, in
+# its own Python 3.13 from uv, so an Arch Python update never breaks it. Its dependencies come
+# as ready-built wheels; done once, and again only when the pin changes. A service started
+# just now is still restarted after the microphone rule, since it picks its source at start.
+voice_restart=0
+voice_commit="3f580591992ab7be618f961cc3b458ce0ee02a25"
+voice_dir=/opt/factory-floor/voice
+if [ "$(cat "$voice_dir/installed-commit" 2>/dev/null || true)" = "$voice_commit" ]; then
+  ok "linux-voice-assistant ${voice_commit:0:7}"
+else
+  rm -rf "$voice_dir"
+  install -d -m 755 -o "$kiosk_user" -g "$kiosk_user" "$voice_dir"
+  sudo -u "$kiosk_user" -H bash -euc '
+    cd "$1"
+    git init -q lva && cd lva
+    git fetch -q --depth 1 https://github.com/OHF-Voice/linux-voice-assistant.git "$2"
+    git checkout -q FETCH_HEAD
+    export UV_PYTHON_INSTALL_DIR="$1/python"
+    uv venv -q --python 3.13 --managed-python .venv
+    uv pip install -q --python .venv/bin/python -e .
+  ' _ "$voice_dir" "$voice_commit"
+  echo "$voice_commit" > "$voice_dir/installed-commit"
+  voice_restart=1
+  changed "installed linux-voice-assistant ${voice_commit:0:7}"
+fi
+
+file_changed=0
+install_file "$files/systemd/factory-floor-voice.service" /etc/systemd/system/factory-floor-voice.service 644
+[ "$file_changed" -eq 1 ] && { voice_restart=1; daemon_reload=1; }
+
 file_changed=0
 install_file "$files/systemd/kiosk.service" /etc/systemd/system/kiosk.service 644
 [ "$file_changed" -eq 1 ] && { kiosk_restart=1; daemon_reload=1; }
@@ -231,13 +262,20 @@ install_file "$files/systemd/uxplay.service" /etc/systemd/system/uxplay.service 
 file_changed=0
 install_file "$files/wireplumber/51-factory-floor-hdmi.conf" \
   "/home/$kiosk_user/.config/wireplumber/wireplumber.conf.d/51-factory-floor-hdmi.conf" 644
+wireplumber_restart=0
 if [ "$file_changed" -eq 1 ]; then
-  chown -R "$kiosk_user:$kiosk_user" "/home/$kiosk_user/.config"
   airplay_restart=1
   wireplumber_restart=1
-else
-  wireplumber_restart=0
 fi
+
+file_changed=0
+install_file "$files/wireplumber/52-factory-floor-usb-mic.conf" \
+  "/home/$kiosk_user/.config/wireplumber/wireplumber.conf.d/52-factory-floor-usb-mic.conf" 644
+if [ "$file_changed" -eq 1 ]; then
+  voice_restart=1
+  wireplumber_restart=1
+fi
+[ "$wireplumber_restart" -eq 1 ] && chown -R "$kiosk_user:$kiosk_user" "/home/$kiosk_user/.config"
 
 [ "$daemon_reload" -eq 1 ] && systemctl daemon-reload
 
@@ -267,8 +305,9 @@ enable_now uxplay.service
 enable_now factory-floor-watchdog.service
 enable_now factory-floor-door.service
 enable_now factory-floor-spotify.service
+enable_now factory-floor-voice.service
 
-for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay.service factory-floor-watchdog.service factory-floor-door.service factory-floor-spotify.service; do
+for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay.service factory-floor-watchdog.service factory-floor-door.service factory-floor-spotify.service factory-floor-voice.service; do
   if systemctl is-active --quiet "$unit"; then
     ok "$unit active"
   else
@@ -316,6 +355,11 @@ fi
 if [ "$spotify_restart" -eq 1 ]; then
   systemctl restart factory-floor-spotify.service
   changed "factory-floor-spotify.service restarted"
+fi
+
+if [ "$voice_restart" -eq 1 ]; then
+  systemctl restart factory-floor-voice.service
+  changed "factory-floor-voice.service restarted"
 fi
 
 log "done: $changes change(s)"

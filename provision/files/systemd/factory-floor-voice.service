@@ -1,0 +1,26 @@
+[Unit]
+Description=Voice satellite for Home Assistant Assist, "Garden Office TV" (linux-voice-assistant)
+After=network-online.target avahi-daemon.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=chris
+# Records from Pipewire's default source (a USB microphone, see 52-factory-floor-usb-mic.conf)
+# and plays replies through its PulseAudio side to the default sink, the TV, as librespot does.
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+# Only the wake word runs here. Home Assistant finds the satellite itself (ESPHome over mDNS,
+# port 6053) and does speech-to-text, the conversation and text-to-speech.
+StateDirectory=factory-floor-voice
+WorkingDirectory=/opt/factory-floor/voice/lva
+ExecStart=/opt/factory-floor/voice/lva/.venv/bin/linux-voice-assistant \
+  --name "Garden Office TV" \
+  --preferences-file /var/lib/factory-floor-voice/preferences.json \
+  --mic-auto-gain 5 --mic-noise-suppression 2 \
+  --disable-peripheral-api
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
