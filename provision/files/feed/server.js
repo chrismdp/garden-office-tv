@@ -47,6 +47,7 @@ import { boundaryOf, createFrameCounter, framesFresh, FRAME_FRESH_MS } from "./l
 import { initialWatchdog, heartbeat, watchdogCheck } from "./lib/watchdog.js";
 import { homeFixture, SKY_SCENES, WEATHER_SCENES, CAR_SCENES, CHRIS_SCENES } from "./lib/home-fixture.js";
 import { initialSpotify, stepSpotify, spotifyView } from "./lib/spotify.js";
+import { voiceView } from "./lib/voice.js";
 import { demoSnapshot, demoMinutes, DEMO_PHOTO, DEMO_MAX_MINUTES } from "./lib/demo.js";
 
 const HOST = "127.0.0.1";
@@ -114,6 +115,7 @@ export async function startFeed({
   // --- State ------------------------------------------------------------------------------
   let takeover = initialTakeover();
   let spotify = initialSpotify(); // what librespot says is playing (lib/spotify.js)
+  let voiceState = null; // the TV's Assist satellite, as Home Assistant has it (lib/voice.js)
   let takeoverTimer = null;
   let ha = { connected: false, reason: haConfigured ? "connecting" : "no token" };
   const worldSource = createWorldSource({ startedAt: now() });
@@ -399,6 +401,7 @@ export async function startFeed({
       takeover: viewTakeover(takeover, now()),
       airplay,
       spotify: spotifyView(spotify, now()),
+      voice: voiceView(voiceState, ha.connected),
       camera: {
         ready: ha.connected,
         stillFresh: framesFresh(lastFrameAt.still, now()),
@@ -616,6 +619,11 @@ export async function startFeed({
     });
     const doorEvents = createDoorEvents();
     haClient.on("entity", (change) => {
+      if (change.entity === ENTITIES.voice) {
+        voiceState = change.state;
+        broadcast();
+        return;
+      }
       for (const ev of doorEvents(change, now())) {
         if (ev.type === "package") parcelSeen(ev.at);
         else door(ev);

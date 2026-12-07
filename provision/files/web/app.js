@@ -835,6 +835,18 @@ function renderMusic(m) {
   }
 }
 
+// --- Voice: the assistant listening, thinking or speaking, over the bottom-right tile -------
+const VOICE_WORDS = { listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
+function renderVoice(v) {
+  const box = $("voice");
+  const shown = Boolean(VOICE_WORDS[v]);
+  box.classList.toggle("shown", shown);
+  if (!shown) return; // keeps its last look while it fades
+  box.classList.remove("listening", "thinking", "speaking");
+  box.classList.add(v);
+  box.querySelector(".word").textContent = VOICE_WORDS[v];
+}
+
 // --- Takeover: starts at once, fades in fast and out slower --------------------------------
 const camera = createCamera({ video: $("cam-video"), img: $("cam-img"), liveImg: $("cam-live"), log: (m) => console.log(m) });
 const airplay = createAirplay({ box: $("airplay"), video: $("airplay-video"), log: (m) => console.log(m) });
@@ -881,6 +893,7 @@ events.addEventListener("state", (ev) => {
   setPhotos(state.photos ?? []);
   renderHouse();
   renderMusic(state.spotify ?? null);
+  renderVoice(state.voice ?? null);
   renderExceptions(state.exceptions ?? []);
   renderMarks();
 });

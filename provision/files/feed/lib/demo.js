@@ -15,6 +15,7 @@ import { homeFixture } from "./home-fixture.js";
 import { marketsView } from "./markets.js";
 import { initialTakeover, viewTakeover } from "./takeover.js";
 import { usageView } from "./usage.js";
+import { demoVoice } from "./voice.js";
 
 export const DEMO_MINUTES = 15; // how long demo mode lasts when no time is given
 export const DEMO_MAX_MINUTES = 120;
@@ -134,6 +135,7 @@ export function demoSnapshot(now, { photos = [], until = null, airplay = { on: f
     takeover: viewTakeover(initialTakeover(), now.getTime()),
     airplay,
     spotify: null, // what Chris is listening to is his own
+    voice: demoVoice(now), // the voice panel, for a few seconds each minute
     camera: { ready: false, stillFresh: false, liveFresh: false },
     world: {
       source: "live",

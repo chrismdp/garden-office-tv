@@ -9,9 +9,11 @@ export const ENTITIES = {
   // has one type, "detected"; nothing in Home Assistant says when the parcel has gone.
   package: "event.hall_front_door_package",
   packageCamera: "camera.front_door_package_camera",
+  // The TV's own voice satellite (factory-floor-voice): listening, thinking or speaking.
+  voice: "assist_satellite.garden_office_tv_assist_satellite",
 };
 
-export const WATCHED = [ENTITIES.person, ENTITIES.doorbellSensor, ENTITIES.doorbellEvent, ENTITIES.package];
+export const WATCHED = [ENTITIES.person, ENTITIES.doorbellSensor, ENTITIES.doorbellEvent, ENTITIES.package, ENTITIES.voice];
 
 // subscribe_entities sends {a: {...}} with full states (first the initial ones) and
 // {c: {id: {"+": {s: ...}}}} with changes. Only the state ("s") matters here.
