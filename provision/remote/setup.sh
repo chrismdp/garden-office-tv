@@ -257,6 +257,21 @@ else
   changed "installed linux-voice-assistant ${voice_commit:0:7}"
 fi
 
+# Replies play a little faster than they are recorded, at the same pitch. Home Assistant has no
+# speed setting for ElevenLabs, and linux-voice-assistant has none for its player.
+voice_speed=1.1
+voice_player="$voice_dir/lva/linux_voice_assistant/player/libmpv.py"
+voice_speed_line="        self._mpv[\"speed\"] = $voice_speed if name == \"tts\" else 1.0"
+if grep -qxF "$voice_speed_line" "$voice_player"; then
+  ok "voice replies at ${voice_speed}x"
+else
+  sed -i -e '/^        self\._mpv\["speed"\] = /d' \
+    -e "/^        self\._mpv\[\"audio-buffer\"\] = /a\\$voice_speed_line" "$voice_player"
+  grep -qxF "$voice_speed_line" "$voice_player"
+  voice_restart=1
+  changed "voice replies at ${voice_speed}x"
+fi
+
 file_changed=0
 install_file "$files/systemd/factory-floor-voice.service" /etc/systemd/system/factory-floor-voice.service 644
 [ "$file_changed" -eq 1 ] && { voice_restart=1; daemon_reload=1; }
