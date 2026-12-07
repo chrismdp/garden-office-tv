@@ -1,0 +1,60 @@
+#!/bin/bash
+# Runs as root (factory-floor-hdmi-sound.service): brings the TV's sound back when its HDMI
+# link drops and comes back with the picture but not the sound. Then the screen shows, but
+# the sound card sees no monitor (no ELD), Pipewire has no HDMI sink, and everything plays
+# from the Mac mini's own speaker instead. Restarting the kiosk alone does not fix it;
+# blanking the console and starting the kiosk again does.
+# Every 10 seconds: when a connected HDMI connector has had no monitor on the sound side
+# for 30 seconds, stop the kiosk, blank and unblank, start the kiosk and AirPlay again.
+# The screen goes dark for about 10 seconds, so a fix that does not take waits 5, 15 and
+# then 60 minutes before the next try. The sound coming back resets the waits.
+set -u
+
+waits=(0 300 900 3600)
+attempt=0
+missing=0
+next_try=0
+
+hdmi_connected() {
+  local status
+  for status in /sys/class/drm/card*-HDMI-A-*/status; do
+    [ "$(cat "$status" 2>/dev/null)" = connected ] && return 0
+  done
+  return 1
+}
+
+hdmi_sound_present() {
+  grep -qsE '^monitor_present[[:space:]]+1' /proc/asound/card*/eld#*
+}
+
+bring_back() {
+  echo "HDMI connected but no sound device for 30 s: blanking the console and restarting the kiosk"
+  systemctl stop kiosk.service || true
+  sleep 1
+  echo 4 > /sys/class/graphics/fb0/blank || true
+  sleep 3
+  echo 0 > /sys/class/graphics/fb0/blank || true
+  sleep 3
+  systemctl start kiosk.service uxplay.service || echo "kiosk.service did not start"
+}
+
+while sleep 10; do
+  if ! hdmi_connected || hdmi_sound_present; then
+    if [ "$attempt" -gt 0 ] && hdmi_sound_present; then
+      echo "HDMI sound is back"
+    fi
+    missing=0
+    attempt=0
+    next_try=0
+    continue
+  fi
+  missing=$((missing + 10))
+  now="$(date +%s)"
+  if [ "$missing" -ge 30 ] && [ "$now" -ge "$next_try" ]; then
+    bring_back
+    attempt=$((attempt + 1))
+    i=$attempt
+    [ "$i" -ge "${#waits[@]}" ] && i=$((${#waits[@]} - 1))
+    next_try=$((now + ${waits[$i]}))
+  fi
+done

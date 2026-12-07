@@ -190,6 +190,16 @@ file_changed=0
 install_file "$files/systemd/factory-floor-watchdog.service" /etc/systemd/system/factory-floor-watchdog.service 644
 [ "$file_changed" -eq 1 ] && { watchdog_restart=1; daemon_reload=1; }
 
+# Brings the TV's sound back when HDMI returns with the picture but not the sound.
+hdmi_sound_restart=0
+file_changed=0
+install_file "$files/bin/factory-floor-hdmi-sound" /usr/local/bin/factory-floor-hdmi-sound 755
+[ "$file_changed" -eq 1 ] && hdmi_sound_restart=1
+
+file_changed=0
+install_file "$files/systemd/factory-floor-hdmi-sound.service" /etc/systemd/system/factory-floor-hdmi-sound.service 644
+[ "$file_changed" -eq 1 ] && { hdmi_sound_restart=1; daemon_reload=1; }
+
 # Credentials live here, root only. set-ha-token.sh and set-sid-token.sh write the files.
 if [ -d /etc/factory-floor ] && [ "$(stat -c '%a %U' /etc/factory-floor)" = "700 root" ]; then
   ok "/etc/factory-floor"
@@ -306,8 +316,9 @@ enable_now factory-floor-watchdog.service
 enable_now factory-floor-door.service
 enable_now factory-floor-spotify.service
 enable_now factory-floor-voice.service
+enable_now factory-floor-hdmi-sound.service
 
-for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay.service factory-floor-watchdog.service factory-floor-door.service factory-floor-spotify.service factory-floor-voice.service; do
+for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay.service factory-floor-watchdog.service factory-floor-door.service factory-floor-spotify.service factory-floor-voice.service factory-floor-hdmi-sound.service; do
   if systemctl is-active --quiet "$unit"; then
     ok "$unit active"
   else
@@ -321,6 +332,7 @@ for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay
       factory-floor-watchdog.service) watchdog_restart=0 ;;
       factory-floor-door.service) door_restart=0 ;;
       factory-floor-spotify.service) spotify_restart=0 ;;
+      factory-floor-hdmi-sound.service) hdmi_sound_restart=0 ;;
     esac
   fi
 done
@@ -355,6 +367,11 @@ fi
 if [ "$spotify_restart" -eq 1 ]; then
   systemctl restart factory-floor-spotify.service
   changed "factory-floor-spotify.service restarted"
+fi
+
+if [ "$hdmi_sound_restart" -eq 1 ]; then
+  systemctl restart factory-floor-hdmi-sound.service
+  changed "factory-floor-hdmi-sound.service restarted"
 fi
 
 if [ "$voice_restart" -eq 1 ]; then

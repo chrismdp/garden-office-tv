@@ -1,6 +1,6 @@
 #!/bin/bash
 # Set up chris-mini: kiosk, world page and feed service, doorbell takeover and its video
-# decoder, AirPlay, Spotify, the Assist voice satellite, Avahi, grim.
+# decoder, AirPlay, Spotify, the Assist voice satellite and the HDMI sound fix, Avahi, grim.
 # Run from this repo on the Mac. Safe to rerun: a finished box reports "0 change(s)".
 set -euo pipefail
 
