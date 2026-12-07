@@ -7,7 +7,9 @@
 # Every 10 seconds: when a connected HDMI connector has had no monitor on the sound side
 # for 30 seconds, stop the kiosk, blank and unblank, start the kiosk and AirPlay again.
 # The screen goes dark for about 10 seconds, so a fix that does not take waits 5, 15 and
-# then 60 minutes before the next try. The sound coming back resets the waits.
+# then 60 minutes before the next try. The sound coming back resets the waits. It holds off
+# while the doorbell is on screen, a phone is mirroring or Spotify is playing (the feed's
+# /api/state says so), as those may still be heard from the Mac mini's speaker.
 set -u
 
 waits=(0 300 900 3600)
@@ -25,6 +27,17 @@ hdmi_connected() {
 
 hdmi_sound_present() {
   grep -qsE '^monitor_present[[:space:]]+1' /proc/asound/card*/eld#*
+}
+
+busy() {
+  curl -sS --max-time 4 http://127.0.0.1:4180/api/state 2>/dev/null | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      try {
+        const j = JSON.parse(s);
+        process.exit(j.takeover?.active || j.airplay?.on || j.spotify?.playing ? 0 : 1);
+      } catch { process.exit(1); }
+    });'
 }
 
 bring_back() {
@@ -50,7 +63,7 @@ while sleep 10; do
   fi
   missing=$((missing + 10))
   now="$(date +%s)"
-  if [ "$missing" -ge 30 ] && [ "$now" -ge "$next_try" ]; then
+  if [ "$missing" -ge 30 ] && [ "$now" -ge "$next_try" ] && ! busy; then
     bring_back
     attempt=$((attempt + 1))
     i=$attempt
