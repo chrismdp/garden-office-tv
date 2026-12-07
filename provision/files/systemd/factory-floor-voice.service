@@ -17,7 +17,7 @@ WorkingDirectory=/opt/factory-floor/voice/lva
 ExecStart=/opt/factory-floor/voice/lva/.venv/bin/linux-voice-assistant \
   --name "Garden Office TV" \
   --preferences-file /var/lib/factory-floor-voice/preferences.json \
-  --mic-auto-gain 5 \
+  --mic-auto-gain 5 --listen-during-wake-sound \
   --enable-sendspin-bridge 0 --disable-peripheral-api
 Restart=always
 RestartSec=5

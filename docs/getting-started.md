@@ -36,7 +36,7 @@ The feed reads three services with tokens kept on chris-mini in `/etc/factory-fl
 
 ## Voice
 
-With a USB microphone plugged into chris-mini and provisioning run, Home Assistant offers a new ESPHome device, `Garden Office TV`, under **Settings**, **Devices & services**, **Discovered**. Click **Add** and follow the voice set-up: it picks the wake word and the Assist pipeline (speech-to-text, the conversation agent and text-to-speech). Say the wake word ("Okay Nabu" unless you chose another) and ask something; the reply plays through the TV.
+With a USB microphone plugged into chris-mini and provisioning run, Home Assistant offers a new ESPHome device, `Garden Office TV`, under **Settings**, **Devices & services**, **Discovered**. Click **Add** and follow the voice set-up: it picks the wake word and the Assist pipeline (speech-to-text, the conversation agent and text-to-speech). Say the wake word ("Okay Nabu" unless you chose another) and carry straight on with the question, or wait for the chime; the reply plays through the TV.
 
 ## Photos
 
