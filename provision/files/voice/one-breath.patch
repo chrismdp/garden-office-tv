@@ -1,0 +1,416 @@
+diff --git a/linux_voice_assistant/__main__.py b/linux_voice_assistant/__main__.py
+index 61b8eb9..e1b1528 100644
+--- a/linux_voice_assistant/__main__.py
++++ b/linux_voice_assistant/__main__.py
+@@ -46,7 +46,7 @@ from .util import (
+     warn_about_removed_options,
+ )
+ from .wake_word.wake_word import load_available_wake_words, load_stop_model, load_wake_models, wake_word_ids_for_selections, wake_word_selections_for_ids
+-from .wake_word.wake_word_detection import ActiveWakeWord, apply_sensitivities, gate_wake_words, process_wake_words, select_active_wake_words, stored_slot_sensitivities, wake_words_need_refresh
++from .wake_word.wake_word_detection import ActiveWakeWord, apply_sensitivities, feed_paused_wake_words, gate_wake_words, process_wake_words, select_active_wake_words, stored_slot_sensitivities, wake_words_need_refresh
+ from .wake_word.wake_word_names import replace_hidden_wake_words
+ from .webrtc import WebRTCProcessor
+ from .zeroconf import start_discovery
+@@ -881,6 +881,7 @@ def process_audio(state: ServerState, mic, block_size: int, microphone_activity:
+     oww_features: Optional[OpenWakeWordFeatures] = None
+     oww_inputs: List[np.ndarray] = []
+     has_oww = False
++    wake_words_ready = 0.0
+ 
+     last_active: Optional[float] = None
+     webrtc: Optional[WebRTCProcessor] = None
+@@ -980,6 +981,8 @@ def process_audio(state: ServerState, mic, block_size: int, microphone_activity:
+ 
+                     if has_oww and (oww_features is None):
+                         oww_features = OpenWakeWordFeatures.from_builtin()
++                    # New openWakeWord models start from silence, see feed_paused_wake_words
++                    wake_words_ready = time.monotonic() + (3.0 if has_oww else 0.0)
+ 
+                 try:
+                     # data=ch0 (after WebRTC gain/noise suppression), data2=ch0 before any WebRTC processing
+@@ -991,14 +994,16 @@ def process_audio(state: ServerState, mic, block_size: int, microphone_activity:
+                     micro_inputs.clear()
+                     micro_inputs.extend(micro_features.process_streaming(audio_chunk))
+ 
+-                    wake_word_running = gate_wake_words(wake_words, oww_features, satellite is None or satellite.pipeline_active, wake_word_running)
+-                    if wake_word_running and satellite is not None:
+-                        if has_oww:
+-                            assert oww_features is not None
+-                            oww_inputs.clear()
+-                            oww_inputs.extend(oww_features.process_streaming(audio_chunk))
++                    if has_oww:
++                        assert oww_features is not None
++                        oww_inputs.clear()
++                        oww_inputs.extend(oww_features.process_streaming(audio_chunk))
+ 
+-                        now = time.monotonic()
++                    now = time.monotonic()
++                    wake_word_running = gate_wake_words(wake_words, satellite is None or satellite.pipeline_active or now < wake_words_ready, wake_word_running)
++                    if not wake_word_running:
++                        feed_paused_wake_words(wake_words, oww_inputs)
++                    elif satellite is not None:
+                         detections, last_active = process_wake_words(state, wake_words, micro_inputs, oww_inputs, last_active, now)
+                         for wake_word, detection in detections:
+                             satellite.wakeup(wake_word, detection)
+diff --git a/linux_voice_assistant/satellite.py b/linux_voice_assistant/satellite.py
+index a174216..6bf6dec 100644
+--- a/linux_voice_assistant/satellite.py
++++ b/linux_voice_assistant/satellite.py
+@@ -4,9 +4,12 @@ import asyncio
+ import logging
+ import threading
+ import time
++from collections import deque
+ from collections.abc import Iterable
+ from functools import partial
+-from typing import Any, Dict, List, Optional, Set, Union
++from typing import Any, Deque, Dict, List, Optional, Set, Tuple, Union
++
++import numpy as np
+ 
+ # pylint: disable=no-name-in-module
+ from aioesphomeapi.api_pb2 import (  # type: ignore[attr-defined]
+@@ -74,6 +77,12 @@ from .wake_word.wake_word_reload import RECONNECT_DELAY_SECONDS, HandshakeAction
+ 
+ _LOGGER = logging.getLogger(__name__)
+ 
++# Audio around a wake word, in blocks of 64 ms, see VoiceSatelliteProtocol._start_after_wake_word
++_WAKE_WORD_BLOCKS = 10  # before the detection, to know how loud the speaker is
++_PRE_ROLL_BLOCKS = 3  # before the detection, sent when speech carries straight on
++_HOLD_BLOCKS = 4  # after the detection, to hear whether it does
++_SPEECH_LEVEL = 0.35  # of the wake word's loudest block
++
+ # Error code Home Assistant sends to the satellites that lost a wake word to another one
+ # (homeassistant/components/assist_pipeline, DuplicateWakeUpDetectedError).
+ _STOP_WORD_OWNER = "speech"
+@@ -356,6 +365,10 @@ class VoiceSatelliteProtocol(APIServer):
+         # ---- Instance variables ----
+ 
+         self._is_streaming_audio = False
++        # The last audio blocks heard while not streaming, see _start_after_wake_word
++        self._recent_audio: Deque[Tuple[bytes, Optional[bytes]]] = deque(maxlen=_WAKE_WORD_BLOCKS + _HOLD_BLOCKS)
++        # Blocks still to hear before streaming starts after a wake word, 0 when not waiting
++        self._hold_blocks = 0
+         self._tts_url: Optional[str] = None
+         self._tts_played = False
+         # HA gave this run to another satellite that heard the same wake word.
+@@ -831,7 +844,19 @@ class VoiceSatelliteProtocol(APIServer):
+ 
+     # handle_audio — both channels in ONE message
+     def handle_audio(self, audio_chunk: bytes, audio_chunk_2: Optional[bytes] = None) -> None:
+-        if not self._is_streaming_audio or self.state.muted:
++        if self.state.muted:
++            self._recent_audio.clear()
++            self._cancel_hold()
++            return
++        if not self._is_streaming_audio:
++            self._recent_audio.append((audio_chunk, audio_chunk_2))
++            if self._hold_blocks > 0:
++                if not self._pipeline_active:
++                    self._cancel_hold()
++                    return
++                self._hold_blocks -= 1
++                if self._hold_blocks == 0:
++                    self._start_after_wake_word()
+             return
+         use_data2 = _HAS_AUDIO_DATA2 and audio_chunk_2 is not None
+         _LOGGER.debug("Sending audio with %d channel(s)", 2 if use_data2 else 1)
+@@ -874,9 +899,8 @@ class VoiceSatelliteProtocol(APIServer):
+         self.duck()
+         self.state.timer_alarm.stop_ringing(report_idle=False)
+         if self.state.listen_during_wake_sound:
+-            _LOGGER.debug("Starting audio streaming immediately (listen_during_wake_sound enabled)")
+             self.state.tts_player.play(self.state.wakeup_sound)
+-            self._start_audio_streaming(wake_word_phrase)
++            self._hold_blocks = _HOLD_BLOCKS
+         else:
+             self.state.tts_player.play(
+                 self.state.wakeup_sound,
+@@ -893,6 +917,33 @@ class VoiceSatelliteProtocol(APIServer):
+             return None
+         return {"wake_word_id": detection.wake_word_id, "slot": detection.slot, "score": detection.score}
+ 
++    def _cancel_hold(self) -> None:
++        """Forget a wake word that was muted or stopped before streaming started, and listen for the next one."""
++        if self._hold_blocks > 0:
++            self._hold_blocks = 0
++            self._pipeline_active = False
++            self.unduck()
++
++    def _start_after_wake_word(self) -> None:
++        """
++        Start streaming a moment after the wake word.
++        A wake word is recognised slightly after it ends. When speech carries straight on, the question has begun by then,
++        so the audio from just before is sent first. After a pause nothing is: Home Assistant would take the end of the wake
++        word for the question.
++        The wake sound reaches the microphone only after this moment, so it is not mistaken for speech here.
++        """
++        blocks = list(self._recent_audio)
++        self._recent_audio.clear()
++        levels = [_level(raw if raw is not None else processed) for processed, raw in blocks]
++        wake_word_level = max(levels[:-_HOLD_BLOCKS], default=0.0)
++        # The first block can still hold the end of the wake word
++        carries_on = any(level > _SPEECH_LEVEL * wake_word_level for level in levels[1 - _HOLD_BLOCKS :])
++        _LOGGER.debug("Speech %s after the wake word", "carries on" if carries_on else "pauses")
++        self._start_audio_streaming(self._wake_word_phrase)
++        if carries_on:
++            for block in blocks[-(_PRE_ROLL_BLOCKS + _HOLD_BLOCKS) :]:
++                self.handle_audio(*block)
++
+     def _start_audio_streaming(self, wake_word_phrase: str) -> None:
+         """Start streaming audio during wake sound detection."""
+         _LOGGER.debug("Sending VoiceAssistantRequest to Home Assistant with wake_word_phrase '%s'", wake_word_phrase)
+@@ -1355,6 +1406,15 @@ class VoiceSatelliteProtocol(APIServer):
+             connection.close_connection()
+ 
+ 
++def _level(audio: bytes) -> float:
++    """
++    Loudness (RMS) of 16-bit audio.
++    :param audio: Little-endian 16-bit PCM bytes.
++    """
++    samples = np.frombuffer(audio, dtype="<i2").astype(np.float32)
++    return float(np.sqrt(np.mean(samples**2))) if samples.size else 0.0
++
++
+ def _pipeline_start_request(wake_word_phrase: str) -> VoiceAssistantRequest:
+     """
+     Build the request that starts a voice pipeline, with audio settings that leave the audio unchanged.
+diff --git a/linux_voice_assistant/wake_word/wake_word_detection.py b/linux_voice_assistant/wake_word/wake_word_detection.py
+index 4d720ed..2f4bc5b 100644
+--- a/linux_voice_assistant/wake_word/wake_word_detection.py
++++ b/linux_voice_assistant/wake_word/wake_word_detection.py
+@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
+ 
+ import numpy as np
+ from pymicro_wakeword import MicroWakeWord
+-from pyopen_wakeword import OpenWakeWord, OpenWakeWordFeatures
++from pyopen_wakeword import OpenWakeWord
+ 
+ from ..models import DetectionResult
+ from .wake_word import wake_word_ids_for_selections
+@@ -146,19 +146,17 @@ def stored_slot_sensitivities(
+ 
+ def gate_wake_words(
+     wake_words: List[ActiveWakeWord],
+-    oww_features: Optional[OpenWakeWordFeatures],
+     pipeline_active: bool,
+     running: bool,
+ ) -> bool:
+     """
+-    Pause the wake word models while a pipeline runs and reset them when detection resumes.
++    Pause wake word detection while a pipeline runs and reset the microWakeWord models when it resumes.
+     :param wake_words: Active wake words as returned by :func:`select_active_wake_words`.
+-    :param oww_features: openWakeWord feature extractor, reset together with the models, or None if unused.
+     :param pipeline_active: Whether a voice pipeline is running, so a wake word could not start another one.
+     :param running: Whether the models were already reset and fed since detection last resumed.
+-    :return: The new value for ``running``. When False, the caller must not feed the models.
++    :return: The new value for ``running``. When False, the caller must use :func:`feed_paused_wake_words`.
+ 
+-    The models keep their feature and probability windows between invokes, so they are
++    openWakeWord models are never reset, see :func:`feed_paused_wake_words`. The others keep their feature and probability windows between invokes, so they are
+     reset on resume instead of scoring audio from before the pause as if it were current.
+     A wake word said in the first fraction of a second after the pipeline ended can be missed.
+     """
+@@ -169,14 +167,27 @@ def gate_wake_words(
+ 
+     if not running:
+         for word in wake_words:
+-            word.model.reset()
+-        if oww_features is not None:
+-            oww_features.reset()
++            if not isinstance(word.model, OpenWakeWord):
++                word.model.reset()
+         _LOGGER.debug("Wake word detection resumed, models reset: %s (detection dead zone of about 0.2 s while the windows refill)", [word.id for word in wake_words])
+ 
+     return True
+ 
+ 
++def feed_paused_wake_words(wake_words: List[ActiveWakeWord], oww_inputs: List[np.ndarray]) -> None:
++    """
++    Keep the windows of openWakeWord models current while detection is paused.
++    A reset would fill them with silence, and the step from that to room noise can score as the wake word.
++    :param wake_words: Active wake words as returned by :func:`select_active_wake_words`.
++    :param oww_inputs: openWakeWord features of the chunk.
++    """
++    for word in wake_words:
++        if isinstance(word.model, OpenWakeWord):
++            for oww_input in oww_inputs:
++                for _ in word.model.process_streaming(oww_input):
++                    pass
++
++
+ def process_wake_words(
+     state: "ServerState",
+     wake_words: List[ActiveWakeWord],
+diff --git a/tests/unit/test_satellite_pre_roll.py b/tests/unit/test_satellite_pre_roll.py
+new file mode 100644
+index 0000000..cf5f266
+--- /dev/null
++++ b/tests/unit/test_satellite_pre_roll.py
+@@ -0,0 +1,93 @@
++"""A question said in the same breath as the wake word keeps its first word."""
++
++from unittest.mock import MagicMock
++
++import numpy as np
++import pytest
++
++from .conftest import make_satellite
++
++LOUD = 3000
++QUIET = 100
++
++
++def _block(number, level):
++    """A block of audio at a level, with its number as the first sample."""
++    samples = np.full(1024, level, dtype=np.int16)
++    samples[0] = number
++    return samples.tobytes()
++
++
++def _sent_blocks(satellite):
++    messages = [m for call in satellite.send_messages.call_args_list for m in call.args[0]]
++    return [int(np.frombuffer(m.data, dtype=np.int16)[0]) for m in messages if hasattr(m, "data")]
++
++
++@pytest.fixture(name="satellite")
++def satellite_fixture(tmp_path):
++    """A satellite that has just heard the wake word in blocks 0 to 9."""
++    satellite = make_satellite(tmp_path, {"listen_during_wake_sound": True})
++    satellite.send_messages = MagicMock()
++    for number in range(10):
++        satellite.handle_audio(_block(number, LOUD))
++    satellite.wakeup(MagicMock(wake_word="Alexa"))
++    return satellite
++
++
++def _hear(satellite, first, levels):
++    for number, level in enumerate(levels, first):
++        satellite.handle_audio(_block(number, level))
++
++
++def test_waits_a_moment_before_it_starts(satellite):
++    _hear(satellite, 10, [LOUD] * 3)
++
++    satellite.send_messages.assert_not_called()
++    satellite.state.tts_player.play.assert_called_once_with(satellite.state.wakeup_sound)
++
++
++def test_sends_the_audio_before_the_detection_when_speech_carries_on(satellite):
++    _hear(satellite, 10, [LOUD] * 5)
++
++    assert satellite.send_messages.call_args_list[0].args[0][0].start
++    assert _sent_blocks(satellite) == list(range(7, 15))
++    satellite.state.tts_player.play.assert_called_once_with(satellite.state.wakeup_sound)
++
++
++def test_leaves_the_wake_word_out_when_a_pause_follows(satellite):
++    _hear(satellite, 10, [LOUD] + [QUIET] * 4)
++
++    assert satellite.send_messages.call_args_list[0].args[0][0].start
++    assert _sent_blocks(satellite) == [14]
++    satellite.state.tts_player.play.assert_called_once_with(satellite.state.wakeup_sound)
++
++
++def test_compares_the_level_before_gain(tmp_path):
++    satellite = make_satellite(tmp_path, {"listen_during_wake_sound": True})
++    satellite.send_messages = MagicMock()
++    for number in range(10):
++        satellite.handle_audio(_block(number, LOUD), _block(number, LOUD))
++    satellite.wakeup(MagicMock(wake_word="Alexa"))
++    for number in range(10, 14):
++        satellite.handle_audio(_block(number, LOUD), _block(number, QUIET))
++
++    assert satellite.send_messages.call_args_list[0].args[0][0].start
++    assert _sent_blocks(satellite) == []
++
++
++def test_muting_in_that_moment_sends_nothing(satellite):
++    satellite._set_muted(True)
++    _hear(satellite, 10, [LOUD] * 5)
++    satellite._set_muted(False)
++    satellite.send_messages.reset_mock()
++    _hear(satellite, 15, [LOUD] * 5)
++
++    assert _sent_blocks(satellite) == []
++    assert not satellite.pipeline_active
++
++
++def test_stopping_in_that_moment_sends_nothing(satellite):
++    satellite.stop_listening()
++    _hear(satellite, 10, [LOUD] * 5)
++
++    satellite.send_messages.assert_not_called()
+diff --git a/tests/unit/test_wake_word_detection.py b/tests/unit/test_wake_word_detection.py
+index 9d82059..498b0e2 100644
+--- a/tests/unit/test_wake_word_detection.py
++++ b/tests/unit/test_wake_word_detection.py
+@@ -10,6 +10,7 @@ from pyopen_wakeword import OpenWakeWord
+ from linux_voice_assistant.wake_word.wake_word_detection import (
+     ActiveWakeWord,
+     apply_sensitivities,
++    feed_paused_wake_words,
+     gate_wake_words,
+     has_active_wake_word,
+     process_wake_words,
+@@ -302,30 +303,41 @@ class TestGateWakeWords:
+         model = make_micro()
+         words = [ActiveWakeWord("a", 0, model)]
+ 
+-        running = gate_wake_words(words, None, pipeline_active=True, running=False)
++        running = gate_wake_words(words, pipeline_active=True, running=False)
+ 
+         assert running is False
+         model.reset.assert_not_called()
+ 
+-    def test_resume_resets_models_and_oww_features_once(self):
++    def test_resume_resets_micro_models_once(self):
+         model = make_micro()
+-        features = MagicMock()
+         words = [ActiveWakeWord("a", 0, model)]
+ 
+-        running = gate_wake_words(words, features, pipeline_active=False, running=False)
+-        running = gate_wake_words(words, features, pipeline_active=False, running=running)
++        running = gate_wake_words(words, pipeline_active=False, running=False)
++        running = gate_wake_words(words, pipeline_active=False, running=running)
+ 
+         assert running is True
+         model.reset.assert_called_once()
+-        features.reset.assert_called_once()
++
++    def test_openwakeword_keeps_running_through_a_pause(self):
++        """A reset fills its window with silence, and the step from that to room noise can score as the wake word."""
++        model = make_oww([0.99])
++        words = [ActiveWakeWord("a", 0, model)]
++        inputs = make_inputs()
++
++        gate_wake_words(words, pipeline_active=True, running=True)
++        feed_paused_wake_words(words, inputs)
++        gate_wake_words(words, pipeline_active=False, running=False)
++
++        assert model.process_streaming.call_count == len(inputs)
++        model.reset.assert_not_called()
+ 
+     def test_each_pause_resume_cycle_resets_again(self):
+         model = make_micro()
+         words = [ActiveWakeWord("a", 0, model)]
+ 
+-        running = gate_wake_words(words, None, pipeline_active=False, running=False)
+-        running = gate_wake_words(words, None, pipeline_active=True, running=running)
+-        running = gate_wake_words(words, None, pipeline_active=False, running=running)
++        running = gate_wake_words(words, pipeline_active=False, running=False)
++        running = gate_wake_words(words, pipeline_active=True, running=running)
++        running = gate_wake_words(words, pipeline_active=False, running=running)
+ 
+         assert running is True
+         assert model.reset.call_count == 2
+@@ -359,7 +371,7 @@ class TestGateWakeWords:
+ 
+     def test_resume_is_logged_with_dead_zone(self, caplog):
+         with caplog.at_level("DEBUG", logger="linux_voice_assistant.wake_word.wake_word_detection"):
+-            gate_wake_words([ActiveWakeWord("a", 0, make_micro())], None, pipeline_active=False, running=False)
++            gate_wake_words([ActiveWakeWord("a", 0, make_micro())], pipeline_active=False, running=False)
+ 
+         assert "resumed" in caplog.text
+ 

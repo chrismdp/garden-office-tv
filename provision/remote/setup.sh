@@ -233,12 +233,18 @@ install_file "$files/systemd/factory-floor-spotify.service" /etc/systemd/system/
 
 # The voice satellite for Home Assistant Assist: linux-voice-assistant at a pinned commit, in
 # its own Python 3.13 from uv, so an Arch Python update never breaks it. Its dependencies come
-# as ready-built wheels; done once, and again only when the pin changes. A service started
-# just now is still restarted after the microphone rule, since it picks its source at start.
+# as ready-built wheels; done once, and again only when the pin or our patch changes. The patch
+# waits a quarter of a second after the wake word: if speech carries straight on, it also sends
+# the 0.2 seconds from before, so a question said in the same breath keeps its first word. It
+# also keeps openWakeWord running through a conversation, as starting it afresh woke it on noise.
+# A service started just now is still restarted after the microphone rule, since it picks its
+# source at start.
 voice_restart=0
 voice_commit="3f580591992ab7be618f961cc3b458ce0ee02a25"
+voice_patch="$files/voice/one-breath.patch"
+voice_installed="$voice_commit $(sha256sum < "$voice_patch" | cut -d" " -f1)"
 voice_dir=/opt/factory-floor/voice
-if [ "$(cat "$voice_dir/installed-commit" 2>/dev/null || true)" = "$voice_commit" ]; then
+if [ "$(cat "$voice_dir/installed-commit" 2>/dev/null || true)" = "$voice_installed" ]; then
   ok "linux-voice-assistant ${voice_commit:0:7}"
 else
   rm -rf "$voice_dir"
@@ -248,11 +254,12 @@ else
     git init -q lva && cd lva
     git fetch -q --depth 1 https://github.com/OHF-Voice/linux-voice-assistant.git "$2"
     git checkout -q FETCH_HEAD
+    git apply "$3"
     export UV_PYTHON_INSTALL_DIR="$1/python"
     uv venv -q --python 3.13 --managed-python .venv
     uv pip install -q --python .venv/bin/python -e .
-  ' _ "$voice_dir" "$voice_commit"
-  echo "$voice_commit" > "$voice_dir/installed-commit"
+  ' _ "$voice_dir" "$voice_commit" "$voice_patch"
+  echo "$voice_installed" > "$voice_dir/installed-commit"
   voice_restart=1
   changed "installed linux-voice-assistant ${voice_commit:0:7}"
 fi
