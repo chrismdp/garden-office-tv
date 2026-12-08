@@ -1,7 +1,7 @@
 // The voice satellite (factory-floor-voice), as Home Assistant's Assist satellite entity tells
 // it: listening for a question, thinking about it, or speaking the answer. Pure.
 //
-// The page shows a panel in the bottom-right tile's place while the satellite is doing any of
+// The page shows a panel in the house panel's place while the satellite is doing any of
 // these, and nothing while it is idle, unavailable, or Home Assistant is out of reach.
 
 const WORDS = { listening: "listening", processing: "thinking", responding: "speaking" };

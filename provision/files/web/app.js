@@ -835,7 +835,7 @@ function renderMusic(m) {
   }
 }
 
-// --- Voice: the assistant listening, thinking or speaking, over the bottom-right tile -------
+// --- Voice: the assistant listening, thinking or speaking, over the house panel -------------
 const VOICE_WORDS = { listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
 function renderVoice(v) {
   const box = $("voice");
