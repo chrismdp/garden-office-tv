@@ -264,6 +264,28 @@ else
   changed "installed linux-voice-assistant ${voice_commit:0:7}"
 fi
 
+# The house's own wake words (openWakeWord .tflite models with their .json), when apply.sh
+# brought them from ~/.config/factory-floor/wakewords/: kept out of this repository, as a model
+# trained for the house may carry a name and a licence for personal use only. Home Assistant
+# offers them in the satellite's wake word list. Ones no longer there are taken away.
+voice_custom="$voice_dir/lva/wakewords/custom/openwakeword"
+if [ -d "$here/wakewords" ]; then
+  for f in "$here"/wakewords/*.tflite "$here"/wakewords/*.json; do
+    [ -f "$f" ] || continue
+    file_changed=0
+    install_file "$f" "$voice_custom/${f##*/}" 644
+    [ "$file_changed" -eq 1 ] && voice_restart=1
+  done
+fi
+for f in "$voice_custom"/*.tflite "$voice_custom"/*.json; do
+  [ -f "$f" ] || continue
+  if [ ! -f "$here/wakewords/${f##*/}" ]; then
+    rm -f "$f"
+    changed "removed $f"
+    voice_restart=1
+  fi
+done
+
 # Replies play a little faster than they are recorded, at the same pitch. Home Assistant has no
 # speed setting for ElevenLabs, and linux-voice-assistant has none for its player.
 voice_speed=1.1
