@@ -67,7 +67,7 @@ packages=(
   gst-plugin-va # vah264dec: YouTube casts decode H.264 on the GPU (factory-floor-airplay)
   alsa-utils
   git base-devel cmake
-  nodejs-lts-krypton curl
+  nodejs-lts-krypton npm curl # npm installs the display MCP's dependencies
   rsync # receives the picture frame's photos from the Mac (photos/sync-favourites.sh)
   ffmpeg libva-utils # the door video: decode H.265, encode H.264 on the GPU; vainfo
   gst-rtsp-server # rtspclientsink: AirPlay pictures published to go2rtc for the page
@@ -172,6 +172,36 @@ install_tree "$files/demo-photos" /opt/factory-floor/demo-photos
 file_changed=0
 install_file "$files/systemd/factory-floor-feed.service" /etc/systemd/system/factory-floor-feed.service 644
 [ "$file_changed" -eq 1 ] && { feed_restart=1; daemon_reload=1; }
+
+# The TV Display MCP (tv_show, tv_clear): Home Assistant's conversation agent puts text, an
+# image or an alert on the screen through the feed's /api/display. Its listening address and
+# unguessable path come from display-mcp.env, which apply.sh brings from the Mac; without that
+# file the service stays off. Dependencies are installed from the lock file, again only when it
+# changes.
+display_mcp_restart=0
+display_mcp_dir=/opt/factory-floor/display-mcp
+for f in server.js package.json package-lock.json; do
+  file_changed=0
+  install_file "$files/display-mcp/$f" "$display_mcp_dir/$f" 644
+  [ "$file_changed" -eq 1 ] && display_mcp_restart=1
+done
+display_mcp_lock="$(sha256sum < "$files/display-mcp/package-lock.json" | cut -d" " -f1)"
+if [ -d "$display_mcp_dir/node_modules" ] && [ "$(cat "$display_mcp_dir/installed-lock" 2>/dev/null || true)" = "$display_mcp_lock" ]; then
+  ok "display MCP dependencies"
+else
+  (cd "$display_mcp_dir" && npm ci --omit=dev --no-audit --no-fund --loglevel=error)
+  echo "$display_mcp_lock" > "$display_mcp_dir/installed-lock"
+  changed "display MCP dependencies installed"
+  display_mcp_restart=1
+fi
+file_changed=0
+install_file "$files/systemd/factory-floor-display-mcp.service" /etc/systemd/system/factory-floor-display-mcp.service 644
+[ "$file_changed" -eq 1 ] && { display_mcp_restart=1; daemon_reload=1; }
+if [ -f "$here/display-mcp.env" ]; then
+  file_changed=0
+  install_file "$here/display-mcp.env" /etc/factory-floor/display-mcp.env 600
+  [ "$file_changed" -eq 1 ] && display_mcp_restart=1
+fi
 
 # Take away factory-floor-raise.service where an earlier setup installed it.
 if [ -f /etc/systemd/system/factory-floor-raise.service ]; then
@@ -380,6 +410,22 @@ for unit in avahi-daemon.service factory-floor-feed.service kiosk.service uxplay
     esac
   fi
 done
+
+if [ -f /etc/factory-floor/display-mcp.env ]; then
+  enable_now factory-floor-display-mcp.service
+  if systemctl is-active --quiet factory-floor-display-mcp.service; then
+    ok "factory-floor-display-mcp.service active"
+    if [ "$display_mcp_restart" -eq 1 ]; then
+      systemctl restart factory-floor-display-mcp.service
+      changed "factory-floor-display-mcp.service restarted"
+    fi
+  else
+    systemctl start factory-floor-display-mcp.service
+    changed "factory-floor-display-mcp.service started"
+  fi
+else
+  ok "factory-floor-display-mcp.service off (no /etc/factory-floor/display-mcp.env)"
+fi
 
 if [ "$wireplumber_restart" -eq 1 ]; then
   systemctl --machine="$kiosk_user@.host" --user restart wireplumber.service

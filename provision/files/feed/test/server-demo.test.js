@@ -76,6 +76,7 @@ test("demo mode shows only made-up data and stock photos, refuses the live pictu
     await call(feed.port, "/test/exceptions", { rule: "agent", on: true });
     await call(feed.port, "/api/spotify", { event: "track_changed", name: SECRET, artists: SECRET, durationMs: "200000" });
     await call(feed.port, "/api/spotify", { event: "playing", positionMs: "0" });
+    assert.equal((await call(feed.port, "/api/display", { title: "For the screen", text: `Ring ${SECRET}` })).status, 200);
     let state = (await call(feed.port, "/api/state")).raw;
     assert.ok(state.includes(SECRET) && state.includes("33.3"), "the live state carries the planted values");
     assert.equal(JSON.parse(state).takeover.active, true);

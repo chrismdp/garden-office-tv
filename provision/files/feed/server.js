@@ -49,6 +49,7 @@ import { homeFixture, SKY_SCENES, WEATHER_SCENES, CAR_SCENES, CHRIS_SCENES } fro
 import { initialSpotify, stepSpotify, spotifyView } from "./lib/spotify.js";
 import { voiceView } from "./lib/voice.js";
 import { demoSnapshot, demoMinutes, DEMO_PHOTO, DEMO_MAX_MINUTES } from "./lib/demo.js";
+import { createDisplay, DisplayInputError, demoDisplay } from "./lib/display.js";
 
 const HOST = "127.0.0.1";
 const SLOT_COUNT = 9; // the most projects the state carries
@@ -116,6 +117,7 @@ export async function startFeed({
   let takeover = initialTakeover();
   let spotify = initialSpotify(); // what librespot says is playing (lib/spotify.js)
   let voiceState = null; // the TV's Assist satellite, as Home Assistant has it (lib/voice.js)
+  const display = createDisplay({ now, onChange: () => broadcast() });
   let takeoverTimer = null;
   let ha = { connected: false, reason: haConfigured ? "connecting" : "no token" };
   const worldSource = createWorldSource({ startedAt: now() });
@@ -393,7 +395,7 @@ export async function startFeed({
 
   function snapshot() {
     const airplay = { on: airplaySrc !== null, src: airplaySrc, publisher: airplayPublisher };
-    if (demoOn()) return demoSnapshot(new Date(now()), { photos: demoPhotos, until: demoUntil, airplay });
+    if (demoOn()) return { ...demoSnapshot(new Date(now()), { photos: demoPhotos, until: demoUntil, airplay }), display: demoDisplay(new Date(now())) };
     return {
       demo: null,
       ha: { connected: ha.connected, reason: ha.reason },
@@ -402,6 +404,7 @@ export async function startFeed({
       airplay,
       spotify: spotifyView(spotify, now()),
       voice: voiceView(voiceState, ha.connected),
+      display: display.view(),
       camera: {
         ready: ha.connected,
         stillFresh: framesFresh(lastFrameAt.still, now()),
@@ -928,6 +931,25 @@ export async function startFeed({
           return json(res, 200, { ok: true });
         case "GET /api/state":
           return json(res, 200, snapshot());
+        case "POST /api/display":
+        case "DELETE /api/display": {
+          const origin = req.headers.origin;
+          if (origin && ![`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`].includes(origin)) {
+            return json(res, 403, { error: "wrong origin" });
+          }
+          try {
+            const body = await readJson(req);
+            if (req.method === "DELETE") {
+              if (!body || typeof body !== "object" || Array.isArray(body)) throw new DisplayInputError("Content must be an object");
+              if (body.id !== undefined && typeof body.id !== "string") throw new DisplayInputError("id must be text");
+              return json(res, 200, { cleared: display.clear(body.id) });
+            }
+            return json(res, 200, display.show(body));
+          } catch (err) {
+            if (err instanceof DisplayInputError || err.message === "bad json") return json(res, 400, { error: err.message });
+            throw err;
+          }
+        }
         case "GET /events": {
           res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
           const c = { res };
@@ -1138,6 +1160,7 @@ export async function startFeed({
       clearInterval(airplayTimer);
       clearTimeout(takeoverTimer);
       clearTimeout(doorTimer);
+      display.close();
       endDoorSession(null);
       for (const timer of Object.values(frameTimers)) clearTimeout(timer);
       haClient?.stop();

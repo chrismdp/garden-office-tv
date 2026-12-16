@@ -16,6 +16,12 @@ echo "Pushing provision files to $host"
 local_dir="${FACTORY_FLOOR_LOCAL:-$HOME/.config/factory-floor}"
 local_files=()
 [ -f "$local_dir/home.env" ] && local_files=(-C "$local_dir" home.env)
+# The TV Display MCP's listening address and unguessable path (MCP_HOST, MCP_PATH), in
+# ~/.config/factory-floor/display-mcp.env, land in /etc/factory-floor/display-mcp.env (root only).
+if [ -f "$local_dir/display-mcp.env" ]; then
+  [ "${#local_files[@]}" -eq 0 ] && local_files=(-C "$local_dir")
+  local_files+=(display-mcp.env)
+fi
 # The house's own wake word models, ~/.config/factory-floor/wakewords/*.tflite and *.json, land
 # in the voice satellite's custom wake words.
 if [ -d "$local_dir/wakewords" ]; then

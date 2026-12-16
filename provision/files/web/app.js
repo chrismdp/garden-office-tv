@@ -6,6 +6,7 @@ import { createWeather } from "./weather.js";
 import { createCamera } from "./camera.js";
 import { createAirplay } from "./airplay.js";
 import { isPortrait, photoFit, wantsPartner } from "./moments.js";
+import { createDisplay } from "./display.js";
 
 const PHOTO_STAY_MS = 150_000; // each photo stays about two and a half minutes
 const MAX_TILES = 3;
@@ -850,6 +851,7 @@ function renderVoice(v) {
 // --- Takeover: starts at once, fades in fast and out slower --------------------------------
 const camera = createCamera({ video: $("cam-video"), img: $("cam-img"), liveImg: $("cam-live"), log: (m) => console.log(m) });
 const airplay = createAirplay({ box: $("airplay"), video: $("airplay-video"), log: (m) => console.log(m) });
+const display = createDisplay({ parent: $("screen") });
 let takeoverOn = false;
 let hideCamera = null;
 let liveTimer = null;
@@ -885,6 +887,7 @@ events.addEventListener("state", (ev) => {
   feedUp = true;
   state = JSON.parse(ev.data);
   applyTakeover(); // first: the door never waits for anything else
+  display.set(state.display ?? null, { door: Boolean(state.takeover?.active), video: Boolean(state.airplay?.on) });
   airplay.setOn(state.airplay?.on ? state.airplay.src ?? "airplay" : null, state.airplay?.publisher ?? null);
   camera.setWanted(Boolean(state.ha?.connected) && !state.demo); // demo mode: no camera at all
   camera.setFrames({ still: Boolean(state.camera?.stillFresh), live: Boolean(state.camera?.liveFresh) });

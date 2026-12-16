@@ -12,7 +12,7 @@ ssh chris-mini 'XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 grim -'
 
 ## The house's own settings
 
-The repository holds no household details. Three files on the Mac, outside the repository in `~/.config/factory-floor/` (or the folder `FACTORY_FLOOR_LOCAL` names), hold them. Each is optional; without it the made-up names in the code are used.
+The repository holds no household details. Four files on the Mac, outside the repository in `~/.config/factory-floor/` (or the folder `FACTORY_FLOOR_LOCAL` names), hold them. Each is optional; without it the made-up names in the code are used.
 
 - `home.env`, for the box. `provision/apply.sh` takes it to chris-mini as `/etc/factory-floor/home.env` (root only) and the feed reads it at start. `provision/set-ha-token.sh` reads `HA_URL` from it.
 
@@ -23,6 +23,14 @@ The repository holds no household details. Three files on the Mac, outside the r
   HA_EDDI=sensor.eddi_myenergi_eddi_<serial>
   HA_PERSON=person.<you>
   ```
+
+- `display-mcp.env`, for the TV Display MCP server. `provision/apply.sh` takes it to chris-mini as `/etc/factory-floor/display-mcp.env` (root only). `MCP_HOST` is the box's address on the home network, and `MCP_PATH` is `/mcp/` followed by at least 32 random hexadecimal characters (`openssl rand -hex 32`); the path is the password, so keep it out of anything shared. Home Assistant's MCP integration is pointed at `http://<MCP_HOST>:4181<MCP_PATH>`.
+
+  ```
+  MCP_HOST=192.0.2.10
+  MCP_PATH=/mcp/0123456789abcdef0123456789abcdef
+  ```
+
 - `portfolio.json`, for `portfolio/portfolio.py`: `{"accounts": [["Account name", "Row"], ...], "short_names": [["Holding name prefix", "Short"], ...]}`.
 - `facts.json`, for `facts/facts.py`: `{"places": [["regex for a place near home", minutes to leave before], ...]}`.
 

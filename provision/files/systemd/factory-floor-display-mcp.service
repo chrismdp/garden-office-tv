@@ -1,0 +1,25 @@
+[Unit]
+Description=TV Display MCP for the Garden Office dashboard
+After=network-online.target factory-floor-feed.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+EnvironmentFile=/etc/factory-floor/display-mcp.env
+Environment=FEED_URL=http://127.0.0.1:4180
+Environment=MCP_PORT=4181
+ExecStart=/usr/bin/node /opt/factory-floor/display-mcp/server.js
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
