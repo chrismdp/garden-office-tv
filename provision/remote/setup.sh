@@ -385,6 +385,25 @@ if [ "$wireplumber_restart" -eq 1 ]; then
   systemctl --machine="$kiosk_user@.host" --user restart wireplumber.service
   changed "wireplumber restarted"
 fi
+
+# The USB microphone at full gain. Pipewire drives its hardware capture control, so 100% on
+# the source is the mixer's maximum; WirePlumber keeps the level across restarts. Speech at the
+# desk peaks around -12 dBFS there, well clear of clipping. No boost above 100%: software gain
+# raises the room noise as much as the voice.
+wpctl_kiosk() { runuser -u "$kiosk_user" -- env XDG_RUNTIME_DIR="/run/user/1000" wpctl "$@"; }
+mic_volume=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  mic_volume="$(wpctl_kiosk get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | awk '{print $2}')" && [ -n "$mic_volume" ] && break
+  sleep 1
+done
+if [ -z "$mic_volume" ]; then
+  log "skip     USB microphone volume (no audio source yet)"
+elif [ "$mic_volume" = "1.00" ]; then
+  ok "USB microphone volume 100%"
+else
+  wpctl_kiosk set-volume @DEFAULT_AUDIO_SOURCE@ 1.0
+  changed "USB microphone volume $mic_volume -> 100%"
+fi
 if [ "$feed_restart" -eq 1 ]; then
   systemctl restart factory-floor-feed.service
   changed "factory-floor-feed.service restarted"
