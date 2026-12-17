@@ -2,7 +2,8 @@
 -- 10 taken on this calendar date (give or take 3 days) in past years, then random
 -- favourites to make up N.
 -- Usage: osascript export-favourites.applescript <count> <folder>
--- Needs only permission to control Photos; Photos downloads any original kept in iCloud.
+-- Each is exported as Photos shows it, edits such as a rotation included (an original would
+-- lose them). Needs only permission to control Photos; Photos downloads any photo kept in iCloud.
 -- Prints what it picked, and how many it could not export with the first reason Photos gave.
 property onThisDayMax : 10
 property windowDays : 3
@@ -28,7 +29,7 @@ on run argv
 	tell application "Photos"
 		repeat with i in item 1 of picks
 			try
-				export {item (contents of i) of pool} to dest with using originals
+				export {item (contents of i) of pool} to dest
 			on error msg number n
 				set failed to failed + 1
 				if firstError is "" then set firstError to msg & " (" & (n as text) & ")"

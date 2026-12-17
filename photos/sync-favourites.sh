@@ -7,7 +7,8 @@
 #   0. A Photos that does not answer within a minute is killed first, so a hung Photos
 #      cannot stop every run after it; a Photos this run opened is quit at the end.
 #   1. Photos itself, driven by export-favourites.applescript, exports the 20 favourites
-#      (photos, not videos), downloading any original that lives only in iCloud. Any it
+#      (photos, not videos) as Photos shows them, edits such as a rotation included,
+#      downloading any that lives only in iCloud. Any it
 #      cannot get are skipped. This needs only permission to control Photos.
 #   2. ImageMagick turns each into a JPEG no larger than 1920x1080, upright, with every bit
 #      of metadata (location included) stripped; a copy that still has any EXIF is dropped.
