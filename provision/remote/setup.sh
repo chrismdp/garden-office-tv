@@ -263,16 +263,18 @@ install_file "$files/systemd/factory-floor-spotify.service" /etc/systemd/system/
 
 # The voice satellite for Home Assistant Assist: linux-voice-assistant at a pinned commit, in
 # its own Python 3.13 from uv, so an Arch Python update never breaks it. Its dependencies come
-# as ready-built wheels; done once, and again only when the pin or our patch changes. The patch
-# waits a quarter of a second after the wake word: if speech carries straight on, it also sends
-# the 0.2 seconds from before, so a question said in the same breath keeps its first word. It
-# also keeps openWakeWord running through a conversation, as starting it afresh woke it on noise.
+# as ready-built wheels; done once, and again only when the pin or our patches change. The
+# first patch waits a quarter of a second after the wake word: if speech carries straight on, it
+# also sends the 0.2 seconds from before, so a question said in the same breath keeps its first
+# word. It also keeps openWakeWord running through a conversation, as starting it afresh woke it
+# on noise. The second lets Chris speak over a reply: it stops and listens to him, with no
+# sound; and "stop" ends a reply at once, without a follow-up question.
 # A service started just now is still restarted after the microphone rule, since it picks its
 # source at start.
 voice_restart=0
 voice_commit="3f580591992ab7be618f961cc3b458ce0ee02a25"
-voice_patch="$files/voice/one-breath.patch"
-voice_installed="$voice_commit $(sha256sum < "$voice_patch" | cut -d" " -f1)"
+voice_patches=("$files/voice/one-breath.patch" "$files/voice/barge-in.patch")
+voice_installed="$voice_commit $(cat "${voice_patches[@]}" | sha256sum | cut -d" " -f1)"
 voice_dir=/opt/factory-floor/voice
 if [ "$(cat "$voice_dir/installed-commit" 2>/dev/null || true)" = "$voice_installed" ]; then
   ok "linux-voice-assistant ${voice_commit:0:7}"
@@ -284,11 +286,11 @@ else
     git init -q lva && cd lva
     git fetch -q --depth 1 https://github.com/OHF-Voice/linux-voice-assistant.git "$2"
     git checkout -q FETCH_HEAD
-    git apply "$3"
+    for patch in "${@:3}"; do git apply "$patch"; done
     export UV_PYTHON_INSTALL_DIR="$1/python"
     uv venv -q --python 3.13 --managed-python .venv
     uv pip install -q --python .venv/bin/python -e .
-  ' _ "$voice_dir" "$voice_commit" "$voice_patch"
+  ' _ "$voice_dir" "$voice_commit" "${voice_patches[@]}"
   echo "$voice_installed" > "$voice_dir/installed-commit"
   voice_restart=1
   changed "installed linux-voice-assistant ${voice_commit:0:7}"
@@ -359,6 +361,17 @@ if [ "$file_changed" -eq 1 ]; then
   voice_restart=1
   wireplumber_restart=1
 fi
+file_changed=0
+install_file "$files/pipewire/60-factory-floor-echo-cancel.conf" \
+  "/home/$kiosk_user/.config/pipewire/pipewire.conf.d/60-factory-floor-echo-cancel.conf" 644
+pipewire_restart=0
+if [ "$file_changed" -eq 1 ]; then
+  pipewire_restart=1
+  airplay_restart=1
+  spotify_restart=1
+  voice_restart=1
+  chown -R "$kiosk_user:$kiosk_user" "/home/$kiosk_user/.config"
+fi
 [ "$wireplumber_restart" -eq 1 ] && chown -R "$kiosk_user:$kiosk_user" "/home/$kiosk_user/.config"
 
 [ "$daemon_reload" -eq 1 ] && systemctl daemon-reload
@@ -427,7 +440,11 @@ else
   ok "factory-floor-display-mcp.service off (no /etc/factory-floor/display-mcp.env)"
 fi
 
-if [ "$wireplumber_restart" -eq 1 ]; then
+if [ "$pipewire_restart" -eq 1 ]; then
+  # WirePlumber and the PulseAudio side go down with Pipewire; all three come back together
+  systemctl --machine="$kiosk_user@.host" --user restart pipewire.service pipewire-pulse.service wireplumber.service
+  changed "pipewire restarted"
+elif [ "$wireplumber_restart" -eq 1 ]; then
   systemctl --machine="$kiosk_user@.host" --user restart wireplumber.service
   changed "wireplumber restarted"
 fi

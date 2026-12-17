@@ -7,8 +7,9 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 User=chris
-# Records from Pipewire's default source (a USB microphone, see 52-factory-floor-usb-mic.conf)
-# and plays replies through its PulseAudio side to the default sink, the TV, as librespot does.
+# Records the USB microphone (see 52-factory-floor-usb-mic.conf) with the echo of its own sounds
+# taken out, and plays its sounds through the echo canceller to the TV, both from
+# 60-factory-floor-echo-cancel.conf. Music it is asked to play goes straight to the default sink.
 Environment=XDG_RUNTIME_DIR=/run/user/1000
 # Only the wake word runs here. Home Assistant finds the satellite itself (ESPHome over mDNS,
 # port 6053) and does speech-to-text, the conversation and text-to-speech.
@@ -17,6 +18,8 @@ WorkingDirectory=/opt/factory-floor/voice/lva
 ExecStart=/opt/factory-floor/voice/lva/.venv/bin/linux-voice-assistant \
   --name "Garden Office TV" \
   --preferences-file /var/lib/factory-floor-voice/preferences.json \
+  --audio-input-device "Voice microphone (echo cancelled)" \
+  --audio-output-device pulse/factory-floor-voice-out --music-output-device pulse \
   --mic-auto-gain 5 --listen-during-wake-sound \
   --enable-sendspin-bridge 0 --disable-peripheral-api
 Restart=always

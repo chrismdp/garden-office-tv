@@ -1,0 +1,576 @@
+diff --git a/linux_voice_assistant/barge_in.py b/linux_voice_assistant/barge_in.py
+new file mode 100644
+index 0000000..bcd9e34
+--- /dev/null
++++ b/linux_voice_assistant/barge_in.py
+@@ -0,0 +1,49 @@
++"""Hearing someone start to speak over a spoken reply, so the reply can stop and the satellite can listen."""
++
++from typing import Optional
++
++from pymicro_vad import MicroVad
++
++_FRAME_BYTES = 320  # 10 ms of 16 kHz 16-bit mono, what the VAD takes
++
++
++class SpeechOnset:
++    """
++    Says when someone has been speaking for long enough to mean it.
++    Short gaps between words do not start the count again, so a word that trails off still counts.
++    """
++
++    def __init__(self, speech_ms: int = 300, threshold: float = 0.5, vad: Optional[MicroVad] = None) -> None:
++        """
++        :param speech_ms: Milliseconds of speech before :meth:`process` says yes.
++        :param threshold: VAD probability that counts as speech.
++        :param vad: The voice activity detector, a new :class:`MicroVad` when None.
++        """
++        self._speech_ms = speech_ms
++        self._threshold = threshold
++        self._vad = vad if vad is not None else MicroVad()
++        self._buffer = bytearray()
++        self._heard_ms = 0
++
++    def reset(self) -> None:
++        """Forget what was heard, for the next reply."""
++        self._vad.reset()
++        self._buffer.clear()
++        self._heard_ms = 0
++
++    def process(self, audio: bytes) -> bool:
++        """
++        Hear a block of audio.
++        :param audio: 16 kHz 16-bit mono PCM, of any length.
++        :return: True once speech has gone on for ``speech_ms``.
++        """
++        self._buffer.extend(audio)
++        while len(self._buffer) >= _FRAME_BYTES:
++            frame = bytes(self._buffer[:_FRAME_BYTES])
++            del self._buffer[:_FRAME_BYTES]
++            if self._vad.process_10ms(frame) >= self._threshold:
++                self._heard_ms += 10
++            else:
++                # A gap counts against the speech twice as fast as speech builds it
++                self._heard_ms = max(0, self._heard_ms - 20)
++        return self._heard_ms >= self._speech_ms
+diff --git a/linux_voice_assistant/satellite.py b/linux_voice_assistant/satellite.py
+index 6bf6dec..aa9a347 100644
+--- a/linux_voice_assistant/satellite.py
++++ b/linux_voice_assistant/satellite.py
+@@ -2,6 +2,7 @@
+ 
+ import asyncio
+ import logging
++import re
+ import threading
+ import time
+ from collections import deque
+@@ -52,6 +53,7 @@ from pymicro_wakeword import MicroWakeWord
+ from pyopen_wakeword import OpenWakeWord
+ 
+ from .api_server import APIServer
++from .barge_in import SpeechOnset
+ from .entity import (
+     SENDSPIN_URI_PREFIX,
+     ButtonEventSensorEntity,
+@@ -83,6 +85,14 @@ _PRE_ROLL_BLOCKS = 3  # before the detection, sent when speech carries straight
+ _HOLD_BLOCKS = 4  # after the detection, to hear whether it does
+ _SPEECH_LEVEL = 0.35  # of the wake word's loudest block
+ 
++# Speaking over a reply, see VoiceSatelliteProtocol._barge_in
++_BARGE_IN_SETTLE_SECONDS = 0.6  # at the start of a reply, while the echo canceller finds the speaker's echo
++_BARGE_IN_PRE_ROLL_BLOCKS = 8  # the speech that interrupted, sent as the start of the next request
++_STOP_WORD_AFTER_BARGE_IN_SECONDS = 1.5  # a "stop" heard this soon after an interruption was the interruption
++_STALE_RUN_SECONDS = 5.0  # longest wait for Home Assistant to start the run that follows an interruption
++# What an interrupted run that only heard "stop" says, so it ends quietly
++_STOP_PHRASE = re.compile(r"^(ok(ay)? )?(stop|stop it|stop talking|be quiet|shut up|shush|cancel|never ?mind)( please)?$")
++
+ # Error code Home Assistant sends to the satellites that lost a wake word to another one
+ # (homeassistant/components/assist_pipeline, DuplicateWakeUpDetectedError).
+ _STOP_WORD_OWNER = "speech"
+@@ -369,6 +379,16 @@ class VoiceSatelliteProtocol(APIServer):
+         self._recent_audio: Deque[Tuple[bytes, Optional[bytes]]] = deque(maxlen=_WAKE_WORD_BLOCKS + _HOLD_BLOCKS)
+         # Blocks still to hear before streaming starts after a wake word, 0 when not waiting
+         self._hold_blocks = 0
++        # A reply someone may interrupt by speaking is playing, see _barge_in
++        self._barge_in_open = False
++        self._barge_in_from = 0.0
++        self._speech_onset: Optional[SpeechOnset] = None
++        # Set while stopping a reply that was interrupted, so _tts_finished leaves the pipeline running
++        self._interrupting = False
++        # Until Home Assistant starts the run that follows an interruption, events still come from the one that was cut off
++        self._stale_run_until = 0.0
++        # When the last interruption started listening, see _stop_after_barge_in
++        self._barged_in_at: Optional[float] = None
+         self._tts_url: Optional[str] = None
+         self._tts_played = False
+         # HA gave this run to another satellite that heard the same wake word.
+@@ -622,6 +642,12 @@ class VoiceSatelliteProtocol(APIServer):
+     def handle_voice_event(self, event_type: VoiceAssistantEventType, data: Dict[str, str]) -> None:
+         _LOGGER.info("Voice event: type=%s, data=%s", event_type.name, data)
+ 
++        if self._stale_run_until:
++            if event_type != VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START and time.monotonic() < self._stale_run_until:
++                _LOGGER.debug("Ignoring %s of the run that was interrupted", event_type.name)
++                return
++            self._stale_run_until = 0.0
++
+         if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START:
+             self._tts_url = data.get("url")
+             self._tts_played = False
+@@ -658,6 +684,9 @@ class VoiceSatelliteProtocol(APIServer):
+                     self._stt_text_received = True
+                     self._emit(LVAEvent.STT_TEXT, {"text": stt_text})
+                     _LOGGER.debug("STT transcript: %s", stt_text)
++                    if self._barged_in_at is not None and _says_stop(stt_text):
++                        _LOGGER.info("The interruption said %r: ending quietly", stt_text)
++                        self._end_quietly()
+ 
+         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_PROGRESS:
+             if data.get("tts_start_streaming") == "1":
+@@ -735,14 +764,18 @@ class VoiceSatelliteProtocol(APIServer):
+                 urls.append(msg.preannounce_media_id)
+             urls.append(msg.media_id)
+ 
+-            self.state.stop_word_requests.request(_STOP_WORD_OWNER, self.stop_listening)
++            self.state.stop_word_requests.request(_STOP_WORD_OWNER, self._stop_word_heard)
+             self._continue_conversation = msg.start_conversation
+             self._wake_word_phrase = ""
+ 
+             self._announce_ducking = True
+             self.duck(owner="announce")
+             self._emit(LVAEvent.TTS_SPEAKING)
++            self._barged_in_at = None
+             self.state.tts_player.play(urls, done_callback=self._tts_finished)
++            # A plain announcement (the doorbell, a reminder) plays to the end unless someone says "stop"
++            if msg.start_conversation:
++                self._open_barge_in()
+ 
+         elif isinstance(msg, VoiceAssistantTimerEventResponse):
+             self.handle_timer_event(VoiceAssistantTimerEventType(msg.event_type), msg)
+@@ -850,6 +883,10 @@ class VoiceSatelliteProtocol(APIServer):
+             return
+         if not self._is_streaming_audio:
+             self._recent_audio.append((audio_chunk, audio_chunk_2))
++            # Before gain: the gain control would lift what is left of the reply's echo
++            if self._barge_in_open and self._hears_speech_over_reply(audio_chunk_2 if audio_chunk_2 is not None else audio_chunk):
++                self._barge_in()
++                return
+             if self._hold_blocks > 0:
+                 if not self._pipeline_active:
+                     self._cancel_hold()
+@@ -998,12 +1035,103 @@ class VoiceSatelliteProtocol(APIServer):
+     def stop_listening(self) -> None:
+         """End the active pipeline: cut off a spoken reply or announcement and finish as if it had ended. Ringing timers are not touched."""
+         self._pipeline_active = False
++        self._barge_in_open = False
+         self.state.stop_word_requests.release(_STOP_WORD_OWNER)
+         # tts_player.stop() invokes the done_callback (_tts_finished),
+         # so we don't call _tts_finished() again explicitly.
+         self.state.tts_player.stop()
+         _LOGGER.debug("TTS response stopped manually")
+ 
++    # ------------------------------------------------------------------
++    # Speaking over a reply
++    # ------------------------------------------------------------------
++
++    def _open_barge_in(self) -> None:
++        """Listen for someone speaking over the reply that has just started, see :meth:`_barge_in`."""
++        if self._speech_onset is None:
++            self._speech_onset = SpeechOnset()
++        self._speech_onset.reset()
++        self._barge_in_from = time.monotonic() + _BARGE_IN_SETTLE_SECONDS
++        self._barge_in_open = True
++
++    def _hears_speech_over_reply(self, audio_chunk: bytes) -> bool:
++        """
++        Whether someone has been speaking over the reply for long enough to mean it.
++        :param audio_chunk: The microphone's audio, with the reply's own echo cancelled by PipeWire.
++        """
++        if time.monotonic() < self._barge_in_from:
++            return False
++        assert self._speech_onset is not None
++        return self._speech_onset.process(audio_chunk)
++
++    def _barge_in(self) -> None:
++        """
++        Someone spoke over the reply: stop it and listen to them, without a sound, as the next turn of the same conversation.
++        The speech that interrupted is sent first, so its first word is not lost. Events of the run that was cut off are
++        ignored until Home Assistant starts the new one.
++        """
++        _LOGGER.info("Speech over the reply: stopping it and listening")
++        pre_roll = list(self._recent_audio)[-_BARGE_IN_PRE_ROLL_BLOCKS:]
++        self._recent_audio.clear()
++        self._barge_in_open = False
++        self._continue_conversation = False
++        self._interrupting = True
++        try:
++            self.state.tts_player.stop()
++        finally:
++            self._interrupting = False
++        self._tts_played = True
++        self._pipeline_active = True
++        self._stale_run_until = time.monotonic() + _STALE_RUN_SECONDS
++        self._barged_in_at = time.monotonic()
++        # The stop word stays on for a moment, in case the interruption was "stop"
++        self.state.stop_word_requests.request(_STOP_WORD_OWNER, self._stop_word_heard)
++        threading.Timer(_STOP_WORD_AFTER_BARGE_IN_SECONDS, self._release_stop_word_after_barge_in).start()
++        threading.Timer(_STALE_RUN_SECONDS, self._check_run_after_barge_in, args=(self._barged_in_at,)).start()
++        self._start_audio_streaming(self._wake_word_phrase)
++        for block in pre_roll:
++            self.handle_audio(*block)
++
++    def _release_stop_word_after_barge_in(self) -> None:
++        """Stop listening for "stop" once an interruption has gone on long enough to be a request."""
++        if self._is_streaming_audio:
++            self.state.stop_word_requests.release(_STOP_WORD_OWNER)
++
++    def _check_run_after_barge_in(self, barged_in_at: float) -> None:
++        """
++        Give up on an interruption that Home Assistant never started a run for, so the wake word works again.
++        :param barged_in_at: When the interruption that set this check started listening.
++        """
++        if self._barged_in_at == barged_in_at and self._stale_run_until and self._is_streaming_audio:
++            _LOGGER.warning("Home Assistant did not start a run after the interruption: ending it")
++            self._end_quietly()
++
++    def _stop_word_heard(self) -> None:
++        """
++        "Stop" was said: go quiet at once, with no follow-up question and no sound.
++        Said while a request is still being heard or answered, Home Assistant drops it too.
++        """
++        _LOGGER.info("Stop word heard: going quiet")
++        self._end_quietly(abort=self._is_streaming_audio or not self._tts_played)
++
++    def _end_quietly(self, abort: bool = True) -> None:
++        """
++        End the conversation without another word or sound.
++        :param abort: Whether Home Assistant still has a run to drop, one that is listening or thinking.
++        """
++        self._continue_conversation = False
++        self._barged_in_at = None
++        if abort:
++            self._is_streaming_audio = False
++            self._tts_played = True
++            self.send_messages([VoiceAssistantRequest(start=False)])
++            self._stale_run_until = time.monotonic() + _STALE_RUN_SECONDS
++        self.stop_listening()
++        if abort:
++            # No reply was playing to end the conversation on its way out
++            self.unduck()
++            self._emit(LVAEvent.IDLE)
++
+     # ------------------------------------------------------------------
+     # TTS
+     # ------------------------------------------------------------------
+@@ -1015,15 +1143,27 @@ class VoiceSatelliteProtocol(APIServer):
+         self._tts_played = True
+         _LOGGER.debug("Playing TTS response: %s", self._tts_url)
+ 
+-        self.state.stop_word_requests.request(_STOP_WORD_OWNER, self.stop_listening)
++        self.state.stop_word_requests.request(_STOP_WORD_OWNER, self._stop_word_heard)
+         self._emit(LVAEvent.TTS_SPEAKING)
++        self._barged_in_at = None
+         self.state.tts_player.play(self._tts_url, done_callback=self._tts_finished)
++        self._open_barge_in()
+ 
+     def _tts_finished(self, pipeline_ended: bool = False) -> None:
+         """
+         Clean up after playback ended or the pipeline finished, then continue the conversation or go idle.
+         :param pipeline_ended: True if the pipeline ended without a spoken reply, which plays the pipeline ended sound.
+         """
++        self._barge_in_open = False
++        if self._interrupting:
++            # The reply was cut off to listen to the person who spoke over it: _barge_in carries the pipeline on
++            self.send_messages([VoiceAssistantAnnounceFinished()])
++            self._emit(LVAEvent.TTS_FINISHED)
++            if self._announce_ducking:
++                self._announce_ducking = False
++                self.duck(owner="conversation")
++                self.unduck(owner="announce")
++            return
+         self._pipeline_active = False
+         self.state.stop_word_requests.release(_STOP_WORD_OWNER)
+         self.send_messages([VoiceAssistantAnnounceFinished()])
+@@ -1406,6 +1546,15 @@ class VoiceSatelliteProtocol(APIServer):
+             connection.close_connection()
+ 
+ 
++def _says_stop(text: str) -> bool:
++    """
++    Whether a transcript only asks to stop.
++    :param text: What speech-to-text heard.
++    """
++    words = re.sub(r"[^a-z ]", "", text.lower().replace("-", " ")).split()
++    return bool(_STOP_PHRASE.match(" ".join(words)))
++
++
+ def _level(audio: bytes) -> float:
+     """
+     Loudness (RMS) of 16-bit audio.
+diff --git a/pyproject.toml b/pyproject.toml
+index d005f89..2e83868 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -35,6 +35,7 @@ dependencies = [
+     "types-protobuf",
+     "websockets==12",
+     "webrtc-noise-gain>=1,<2",
++    "pymicro-vad>=2,<3",
+ ]
+ dynamic = ["version"]
+ 
+diff --git a/tests/unit/test_satellite_barge_in.py b/tests/unit/test_satellite_barge_in.py
+new file mode 100644
+index 0000000..6bc8925
+--- /dev/null
++++ b/tests/unit/test_satellite_barge_in.py
+@@ -0,0 +1,248 @@
++"""Speaking over a reply stops it and starts the next turn; "stop" ends the conversation without another word or sound."""
++
++from unittest.mock import MagicMock
++
++import numpy as np
++import pytest
++
++from linux_voice_assistant.barge_in import SpeechOnset
++from linux_voice_assistant.peripheral_api import LVAEvent
++from linux_voice_assistant.stop_word import StopWordRequests
++from aioesphomeapi.model import VoiceAssistantEventType
++
++from .conftest import make_satellite
++
++RUN_START = VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START
++RUN_END = VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END
++TTS_END = VoiceAssistantEventType.VOICE_ASSISTANT_TTS_END
++STT_END = VoiceAssistantEventType.VOICE_ASSISTANT_STT_END
++INTENT_END = VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_END
++
++
++class FakePlayer:
++    """Plays nothing, but calls the done callback on stop as MpvMediaPlayer does."""
++
++    def __init__(self):
++        self.played = []
++        self._done = None
++
++    def play(self, url, done_callback=None, **_):
++        self.played.append(url)
++        self._done = done_callback
++
++    def __getattr__(self, name):
++        setattr(self, name, MagicMock())
++        return getattr(self, name)
++
++    def stop(self):
++        done, self._done = self._done, None
++        if done is not None:
++            done()
++
++
++class FakeOnset:
++    """Hears speech when told to."""
++
++    def __init__(self):
++        self.speaking = False
++
++    def reset(self):
++        self.speaking = False
++
++    def process(self, _audio):
++        return self.speaking
++
++
++def _block(number):
++    samples = np.full(1024, 1000, dtype=np.int16)
++    samples[0] = number
++    return samples.tobytes()
++
++
++def _requests(satellite):
++    messages = [m for call in satellite.send_messages.call_args_list for m in call.args[0]]
++    return [m for m in messages if type(m).__name__ == "VoiceAssistantRequest"]
++
++
++def _sent_blocks(satellite):
++    messages = [m for call in satellite.send_messages.call_args_list for m in call.args[0]]
++    return [int(np.frombuffer(m.data, dtype=np.int16)[0]) for m in messages if type(m).__name__ == "VoiceAssistantAudio"]
++
++
++@pytest.fixture(name="timers")
++def timers_fixture(monkeypatch):
++    timers = MagicMock()
++    monkeypatch.setattr("linux_voice_assistant.satellite.threading.Timer", timers)
++    return timers
++
++
++@pytest.fixture(name="satellite")
++def satellite_fixture(tmp_path, timers):  # pylint: disable=unused-argument
++    """A satellite in a conversation woken by "Hey Poppins", playing a reply that asks a follow-up question."""
++    satellite = make_satellite(tmp_path, {"tts_player": FakePlayer(), "stop_word_requests": StopWordRequests()})
++    satellite.send_messages = MagicMock()
++    satellite._emit = MagicMock()
++    satellite._speech_onset = FakeOnset()
++    satellite._wake_word_phrase = "Hey Poppins"
++    satellite.handle_voice_event(RUN_START, {"url": "http://ha/tts/1"})
++    satellite.handle_voice_event(INTENT_END, {"continue_conversation": "1"})
++    satellite.handle_voice_event(TTS_END, {"url": "http://ha/tts/1"})
++    satellite._barge_in_from = 0.0
++    satellite.send_messages.reset_mock()
++    return satellite
++
++
++def _speak_over(satellite, first=0, blocks=10):
++    for number in range(first, first + blocks - 1):
++        satellite.handle_audio(_block(number))
++    satellite._speech_onset.speaking = True
++    satellite.handle_audio(_block(first + blocks - 1))
++
++
++def test_speech_over_a_reply_stops_it_and_listens_without_a_sound(satellite):
++    _speak_over(satellite)
++
++    assert satellite.state.tts_player.played == ["http://ha/tts/1"]
++    requests = _requests(satellite)
++    assert [r.start for r in requests] == [True]
++    assert requests[0].wake_word_phrase == "Hey Poppins"
++    assert satellite._is_streaming_audio
++    assert satellite.pipeline_active
++
++
++def test_the_speech_that_interrupted_is_sent_first(satellite):
++    _speak_over(satellite)
++    satellite.handle_audio(_block(10))
++
++    assert _sent_blocks(satellite) == [2, 3, 4, 5, 6, 7, 8, 9, 10]
++
++
++def test_an_interrupted_reply_does_not_ask_its_follow_up_question(satellite, timers):
++    _speak_over(satellite)
++
++    assert satellite._continue_conversation is False
++    started = [call.args[1] for call in timers.call_args_list]
++    assert satellite._send_continued_conversation_request not in started
++
++
++def test_events_of_the_interrupted_run_are_ignored_until_the_next_starts(satellite):
++    _speak_over(satellite)
++
++    satellite.handle_voice_event(TTS_END, {"url": "http://ha/tts/1"})
++    satellite.handle_voice_event(RUN_END, {})
++
++    assert satellite._is_streaming_audio
++    assert satellite.state.tts_player.played == ["http://ha/tts/1"]
++
++    satellite.handle_voice_event(RUN_START, {"url": "http://ha/tts/2"})
++    satellite.handle_voice_event(TTS_END, {"url": "http://ha/tts/2"})
++
++    assert satellite.state.tts_player.played == ["http://ha/tts/1", "http://ha/tts/2"]
++
++
++def test_no_interruption_in_the_first_moment_of_a_reply(satellite):
++    satellite._barge_in_from = float("inf")
++    _speak_over(satellite)
++
++    assert _requests(satellite) == []
++
++
++def test_a_plain_announcement_cannot_be_talked_over(tmp_path, timers):  # pylint: disable=unused-argument
++    satellite = make_satellite(tmp_path, {"tts_player": FakePlayer(), "stop_word_requests": StopWordRequests(), "media_player_entity": MagicMock()})
++    satellite.send_messages = MagicMock()
++    satellite._speech_onset = FakeOnset()
++    from aioesphomeapi.api_pb2 import VoiceAssistantAnnounceRequest  # type: ignore[attr-defined]
++
++    list(satellite.handle_message(VoiceAssistantAnnounceRequest(media_id="http://ha/doorbell", start_conversation=False)))
++    satellite._barge_in_from = 0.0
++    _speak_over(satellite)
++
++    assert _requests(satellite) == []
++
++
++def test_stop_ends_a_reply_that_asked_a_question_without_listening_or_a_sound(satellite, timers):
++    satellite.state.stop_word_requests.handle_detection()
++
++    assert satellite.state.tts_player.played == ["http://ha/tts/1"]
++    assert _requests(satellite) == []
++    assert not satellite.pipeline_active
++    assert not satellite._is_streaming_audio
++    assert not timers.called
++    assert not satellite.state.stop_word_requests.active
++
++
++def test_stop_said_as_the_interruption_ends_the_conversation(satellite):
++    _speak_over(satellite)
++    satellite.state.stop_word_requests.handle_detection()
++
++    assert [r.start for r in _requests(satellite)] == [True, False]
++    assert not satellite._is_streaming_audio
++    assert not satellite.pipeline_active
++    satellite._emit.assert_called_with(LVAEvent.IDLE)
++
++
++@pytest.mark.parametrize("text", ["Stop.", "Okay, stop!", "stop it", "Never mind", "Shush"])
++def test_an_interruption_heard_as_stop_ends_quietly(satellite, text):
++    _speak_over(satellite)
++    satellite.handle_voice_event(RUN_START, {"url": "http://ha/tts/2"})
++    satellite.handle_voice_event(STT_END, {"text": text})
++    satellite.handle_voice_event(TTS_END, {"url": "http://ha/tts/2"})
++
++    assert [r.start for r in _requests(satellite)] == [True, False]
++    assert satellite.state.tts_player.played == ["http://ha/tts/1"]
++    assert not satellite.pipeline_active
++
++
++@pytest.mark.parametrize("text", ["Stop the music", "What about tomorrow?"])
++def test_an_interruption_that_asks_something_is_answered(satellite, text):
++    _speak_over(satellite)
++    satellite.handle_voice_event(RUN_START, {"url": "http://ha/tts/2"})
++    satellite.handle_voice_event(STT_END, {"text": text})
++    satellite.handle_voice_event(TTS_END, {"url": "http://ha/tts/2"})
++
++    assert [r.start for r in _requests(satellite)] == [True]
++    assert satellite.state.tts_player.played == ["http://ha/tts/1", "http://ha/tts/2"]
++
++
++def test_an_interruption_home_assistant_never_starts_is_given_up(satellite, timers):
++    _speak_over(satellite)
++    check = next(call for call in timers.call_args_list if call.args[1] == satellite._check_run_after_barge_in)
++    check.args[1](*check.kwargs["args"])
++
++    assert not satellite._is_streaming_audio
++    assert not satellite.pipeline_active
++
++
++class TestSpeechOnset:
++    @staticmethod
++    def _vad(probabilities):
++        vad = MagicMock()
++        vad.process_10ms.side_effect = probabilities
++        return vad
++
++    def test_needs_speech_for_long_enough(self):
++        onset = SpeechOnset(speech_ms=100, vad=self._vad([0.9] * 10))
++
++        assert not onset.process(b"\0" * 320 * 9)
++        assert onset.process(b"\0" * 320)
++
++    def test_a_short_gap_does_not_start_again(self):
++        onset = SpeechOnset(speech_ms=100, vad=self._vad([0.9] * 6 + [0.1] + [0.9] * 6))
++
++        assert onset.process(b"\0" * 320 * 13)
++
++    def test_silence_takes_it_back(self):
++        onset = SpeechOnset(speech_ms=100, vad=self._vad([0.9] * 5 + [0.1] * 5 + [0.9] * 5))
++
++        assert not onset.process(b"\0" * 320 * 15)
++
++    def test_keeps_part_frames_for_the_next_block(self):
++        vad = self._vad([0.9] * 3)
++        onset = SpeechOnset(speech_ms=30, vad=vad)
++
++        assert not onset.process(b"\0" * 500)
++        assert onset.process(b"\0" * 460)
++        assert vad.process_10ms.call_count == 3
++
++    def test_the_real_vad_hears_no_speech_in_silence(self):
++        assert not SpeechOnset(speech_ms=100).process(b"\0" * 32000)
