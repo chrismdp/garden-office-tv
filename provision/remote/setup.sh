@@ -441,6 +441,8 @@ else
 fi
 
 if [ "$pipewire_restart" -eq 1 ]; then
+  # The satellite aborts when its PulseAudio connection goes; stopped first, it starts again below
+  systemctl stop factory-floor-voice.service
   # WirePlumber and the PulseAudio side go down with Pipewire; all three come back together
   systemctl --machine="$kiosk_user@.host" --user restart pipewire.service pipewire-pulse.service wireplumber.service
   changed "pipewire restarted"
