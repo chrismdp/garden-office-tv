@@ -109,6 +109,32 @@ test("a stale facts file raises nothing and says so; no file says nothing", asyn
   }
 });
 
+test("night from 20:00; the voice assistant wakes the full screen for three hours, or brings night on early", async () => {
+  let t = Date.parse("2026-11-30T21:00:00Z");
+  const feed = await startFeed({ env: {}, port: 0, webRoot, log: () => {}, now: () => t });
+  const evening = async () => (await call(feed.port, "/api/state")).body.screen.evening;
+  try {
+    assert.equal(await evening(), "night");
+    let r = await call(feed.port, "/api/screen", { mode: "full" });
+    assert.deepEqual([r.status, r.body], [200, { screen: "full", fullUntil: "2026-12-01T00:00:00.000Z" }]);
+    assert.equal(await evening(), null);
+    t = Date.parse("2026-12-01T00:00:00Z");
+    assert.equal(await evening(), "night", "back after three hours");
+    t = Date.parse("2026-12-01T19:00:00Z");
+    r = await call(feed.port, "/api/screen", { mode: "night" });
+    assert.deepEqual(r.body, { screen: "night", fullUntil: null });
+    t = Date.parse("2026-12-02T07:00:00Z");
+    assert.equal(await evening(), null, "morning");
+    t = Date.parse("2026-12-02T21:00:00Z");
+    await call(feed.port, "/api/screen", { mode: "full" });
+    await call(feed.port, "/api/screen", { mode: "auto" });
+    assert.equal(await evening(), "night");
+    assert.equal((await call(feed.port, "/api/screen", { mode: "off" })).status, 400);
+  } finally {
+    await feed.close();
+  }
+});
+
 test("the end of the day: the done count from 18:00, then the dim", async () => {
   let t = Date.parse("2026-11-30T18:05:00Z");
   const feed = await startFeed({ env: {}, port: 0, webRoot, log: () => {}, now: () => t });
@@ -148,6 +174,8 @@ test("the test hooks raise each new card, and set call mode and the evening", as
     await call(feed.port, "/test/screen", { call: "off", evening: "off" });
     state = (await call(feed.port, "/api/state")).body;
     assert.deepEqual([state.screen.call, state.screen.evening], [false, null]);
+    await call(feed.port, "/test/screen", { evening: "night" });
+    assert.equal((await call(feed.port, "/api/state")).body.screen.evening, "night");
     await call(feed.port, "/test/screen", { call: "auto", evening: "auto" });
     assert.equal((await call(feed.port, "/test/screen", { call: "maybe" })).status, 400);
     assert.equal((await call(feed.port, "/test/screen", { decisions: 4 })).status, 400, "the decisions count is no longer a setting");

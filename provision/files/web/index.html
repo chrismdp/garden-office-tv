@@ -324,6 +324,19 @@
   body.instant #dim, body.instant .swap > * { transition: none !important; }
   .card.urgent { z-index: 6; }
 
+  /* --- Night: from 20:00 to 07:00 a dim clock alone on black --------------------------
+     The TV stays on all night, so nothing else is lit and the clock drifts slowly round the
+     middle (app.js moves it a little every 30 seconds, gliding), never resting in one place.
+     It is there at once; the dashboard fades away under it over two seconds. The doorbell, a
+     phone's picture, what Home Assistant puts on the TV and the voice assistant show over it. */
+  #night { position: absolute; inset: 0; z-index: 8; background: #000; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 2s var(--ease-in-out), visibility 0s linear 2s; }
+  body.night #night { opacity: 1; visibility: visible; transition: opacity 2s var(--ease-in-out), visibility 0s; }
+  #night .clock { position: absolute; left: 50%; top: 50%; text-align: center; transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, 0px))); transition: transform 30s linear; }
+  #night .time { font-size: 200px; font-weight: 200; color: #6a6f77; }
+  #night .date { font-size: 32px; color: #474c53; margin-top: 18px; }
+  body.instant #night, body.instant #night .clock { transition: none !important; }
+  body.night #voice.shown { z-index: 9; }
+
   /* --- Call mode: calm while a video call is on --------------------------------------
      The photos, the goals (their titles name clients), the portfolio and the house's line
      fade away; the clock and the cards ranked above rain stay (decision cards name clients, so
@@ -439,6 +452,7 @@
   </main>
   <div id="exceptions"></div>
   <div id="dim"></div>
+  <div id="night"><div class="clock"><div class="time" id="night-time">--:--</div><div class="date" id="night-date">&nbsp;</div></div></div>
   <div id="airplay"><video id="airplay-video" muted playsinline></video></div>
   <div id="takeover">
     <img id="cam-img" alt="">

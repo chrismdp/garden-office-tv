@@ -13,8 +13,8 @@ const json = (res, status, value) => {
 
 function toolsFor(feedUrl) {
   const server = new McpServer({ name:'TV Display', version:'1.0.0' });
-  const callFeed = async (method, input) => {
-    const response = await fetch(`${feedUrl}/api/display`, {
+  const callFeed = async (method, input, route = '/api/display') => {
+    const response = await fetch(`${feedUrl}${route}`, {
       method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(input), signal:AbortSignal.timeout(10000),
     });
     const data = await response.json();
@@ -51,6 +51,12 @@ function toolsFor(feedUrl) {
     inputSchema:{id:z.string().optional().describe('Optional item id returned by tv_show')},
     annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
   }, input => responseFor(() => callFeed('DELETE',input)));
+  server.registerTool('tv_screen', {
+    title:'Switch the TV between night mode and the full screen',
+    description:'From 20:00 to 07:00 the Garden Office TV shows only a dim clock (night mode), so it can stay on all night. Use full when asked to turn the screen or the TV back on, wake it, or show the dashboard, for example when working late: the full screen stays for 3 hours, then night mode comes back (ask again for 3 more). Use night when asked for night mode, just the clock, or to turn the screen off or down: night mode stays until 07:00. Use auto to go back to the usual times.',
+    inputSchema:{ mode:z.enum(['full','night','auto']).describe('full: the whole dashboard; night: the dim clock alone; auto: the usual times') },
+    annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
+  }, input => responseFor(() => callFeed('POST',input,'/api/screen')));
   return server;
 }
 

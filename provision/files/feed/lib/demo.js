@@ -125,7 +125,9 @@ function demoExceptions(world, now) {
 
 // The state the page draws in demo mode, in the shape of the feed's snapshot. photos: the
 // stock landscapes' names. airplay: the live AirPlay state, passed through.
-export function demoSnapshot(now, { photos = [], until = null, airplay = { on: false, src: null, publisher: null } } = {}) {
+// evening: the screen's phase to show, from the test hook ("night" for the night clock); demo
+// mode is otherwise always the full, bright screen, whatever the time.
+export function demoSnapshot(now, { photos = [], until = null, airplay = { on: false, src: null, publisher: null }, evening = null } = {}) {
   const world = summarise(demoWorld(now), now);
   const placed = assignSlots({}, pickShown(world.projects, world.lastDoneAt, SLOT_COUNT), SLOT_COUNT);
   return {
@@ -149,7 +151,7 @@ export function demoSnapshot(now, { photos = [], until = null, airplay = { on: f
     },
     exceptions: demoExceptions(world, now),
     facts: { source: "live" },
-    screen: { call: false, evening: null, doneToday: world.tasksDoneToday },
+    screen: { call: false, evening, doneToday: world.tasksDoneToday },
     markets: marketsView({ source: "live", data: demoMarkets(now) }, now),
     goals: { source: "live", stale: false, ready: true, ...goalsFrom(DEMO_GOALS) },
     factory: demoFactory(now),

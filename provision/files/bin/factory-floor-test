@@ -15,7 +15,7 @@
 #     leave meeting agent build rain parcel car load news talk factory stuck post
 #   factory-floor-test exception clear                          take every test card down
 #   factory-floor-test call on|off|auto                         call mode (auto: from the calendar)
-#   factory-floor-test evening done|dim|off|auto                the end of the day
+#   factory-floor-test evening done|dim|night|off|auto          the end of the day and night
 # The house steps only work while Home Assistant has no token (the sample is showing).
 # Test cards and the screen steps work at any time and last until cleared, set back to
 # auto, or the feed restarts.

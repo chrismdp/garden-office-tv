@@ -35,7 +35,7 @@ import {
 import { SCENARIOS, PARCEL_SAMPLE_SVG } from "./lib/exception-scenarios.js";
 import { factsFrom } from "./lib/facts.js";
 import { usageView } from "./lib/usage.js";
-import { eveningPhase, callInProgress } from "./lib/screen-mode.js";
+import { eveningPhase, askedPhase, callInProgress, AWAKE_MS } from "./lib/screen-mode.js";
 import { marketsFrom, marketsView } from "./lib/markets.js";
 import { fetchNews } from "./lib/news.js";
 import { cameraStreamUrl } from "./lib/camera-stream.js";
@@ -189,6 +189,9 @@ export async function startFeed({
   const forced = new Map(); // exceptions raised by the test hook: id -> when
   // The test hook's overrides for the screen's modes (null: real).
   let screenTest = { call: null, evening: null };
+  // What the voice assistant last asked of the screen (POST /api/screen): null, or
+  // {mode: "full" | "night", at}. Kept until changed, the time runs out or the feed restarts.
+  let screenAsked = null;
 
   // The Mac's facts file (calendar, agents waiting, builds, posts), rewritten every 2 minutes.
   const factsFile = env.FACTS_FILE ?? (stateDir ? path.join(stateDir, "facts.json") : null);
@@ -385,7 +388,7 @@ export async function startFeed({
   function screenView() {
     const t = new Date(now());
     const v = worldSource.view(t.getTime());
-    const evening = screenTest.evening ?? eveningPhase(t);
+    const evening = screenTest.evening ?? askedPhase(eveningPhase(t), screenAsked, t);
     return {
       call: screenTest.call ?? callInProgress(facts, t),
       evening: evening === "off" ? null : evening,
@@ -395,7 +398,7 @@ export async function startFeed({
 
   function snapshot() {
     const airplay = { on: airplaySrc !== null, src: airplaySrc, publisher: airplayPublisher };
-    if (demoOn()) return { ...demoSnapshot(new Date(now()), { photos: demoPhotos, until: demoUntil, airplay }), display: demoDisplay(new Date(now())) };
+    if (demoOn()) return { ...demoSnapshot(new Date(now()), { photos: demoPhotos, until: demoUntil, airplay, evening: screenTest.evening === "off" ? null : screenTest.evening }), display: demoDisplay(new Date(now())) };
     return {
       demo: null,
       ha: { connected: ha.connected, reason: ha.reason },
@@ -931,6 +934,25 @@ export async function startFeed({
           return json(res, 200, { ok: true });
         case "GET /api/state":
           return json(res, 200, snapshot());
+        case "POST /api/screen": {
+          // Night mode or the full screen, as asked of the voice assistant (display-mcp's
+          // tv_screen): {mode: "full" | "night" | "auto"}.
+          const origin = req.headers.origin;
+          if (origin && ![`http://127.0.0.1:${boundPort}`, `http://localhost:${boundPort}`].includes(origin)) {
+            return json(res, 403, { error: "wrong origin" });
+          }
+          let body;
+          try { body = await readJson(req); } catch { return json(res, 400, { error: "bad json" }); }
+          if (!["full", "night", "auto"].includes(body?.mode)) return json(res, 400, { error: "mode must be full, night or auto" });
+          screenAsked = body.mode === "auto" ? null : { mode: body.mode, at: now() };
+          log(`screen: ${body.mode} asked`);
+          broadcast();
+          const evening = screenView().evening;
+          return json(res, 200, {
+            screen: evening === "night" ? "night" : "full",
+            fullUntil: screenAsked?.mode === "full" ? new Date(screenAsked.at + AWAKE_MS).toISOString() : null,
+          });
+        }
         case "POST /api/display":
         case "DELETE /api/display": {
           const origin = req.headers.origin;
@@ -1086,7 +1108,7 @@ export async function startFeed({
           // "auto" or the feed restarts.
           const body = await readJson(req);
           const next = { ...screenTest };
-          const choices = { call: { on: true, off: false, auto: null }, evening: { done: "done", dim: "dim", off: "off", auto: null } };
+          const choices = { call: { on: true, off: false, auto: null }, evening: { done: "done", dim: "dim", night: "night", off: "off", auto: null } };
           const unknown = Object.keys(body ?? {}).find((key) => !(key in choices));
           if (unknown) return json(res, 400, { error: `${unknown} is not a screen setting: call or evening` });
           for (const [key, map] of Object.entries(choices)) {
