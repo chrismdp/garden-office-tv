@@ -86,7 +86,7 @@ Install or update it with `facts/install-facts-agent.sh` (a user LaunchAgent, `c
 
 ## Demo mode: photographing the screen
 
-For pictures to share, `ssh chris-mini factory-floor-demo` puts the screen in demo mode for 15 minutes (`factory-floor-demo 30` for 30, up to 120; `factory-floor-demo off` ends it at once). In demo mode everything on screen is made up: the decisions, the factory's figures, the goals, the portfolio and its movers, the office's temperatures and the line on the house. The house is a generic detached one, not yours, and the photos are stock landscapes (`provision/files/demo-photos/`, free-to-use photos from Unsplash). Nothing live reaches the page while it is on: no Home Assistant, See It Done, GitHub, calendar or cards, no photos of yours, no door camera or parcel still (the feed refuses those pictures too). A phone mirroring or casting to the TV (a YouTube Short, say) still shows, in its usual place. The doorbell does not take over during it. The screen is at full brightness, with no marks in the corner. It ends by itself at the time given, or when the feed restarts, and the live screen comes back within 5 seconds.
+For pictures to share, `ssh chris-mini factory-floor-demo` puts the screen in demo mode for 15 minutes (`factory-floor-demo 30` for 30, up to 120; `factory-floor-demo off` ends it at once). In demo mode everything on screen is made up: the decisions, the factory's figures, the goals, the portfolio and its movers, the office's temperatures and the line on the house. The house is a generic detached one, not yours, and the photos are stock landscapes (`provision/files/demo-photos/`, free-to-use photos from Unsplash). Nothing live reaches the page while it is on: no Home Assistant, See It Done, GitHub, calendar or cards, no photos of yours, no door camera or parcel still (the feed refuses those pictures too). A phone mirroring or casting to the TV (a YouTube Short, say) still shows, in its usual place. The doorbell does not take over during it. The screen is at full brightness, even at night, with no marks in the corner; `factory-floor-test evening night` shows the night clock in its place, and `evening auto` brings the dashboard back. It ends by itself at the time given, or when the feed restarts, and the live screen comes back within 5 seconds.
 
 ## Testing the doorbell takeover and the sky
 
@@ -127,7 +127,7 @@ And it steps the screen's modes:
 
 ```
 ssh chris-mini factory-floor-test call on                  # call mode; off, or auto (from the calendar)
-ssh chris-mini factory-floor-test evening done             # "Done today"; dim, off, or auto (the clock)
+ssh chris-mini factory-floor-test evening done             # "Done today"; dim, night, off, or auto (the clock)
 ```
 
 They post to the feed's local-only test endpoints, `POST http://127.0.0.1:4180/test/door`, `/test/home`, `/test/exceptions` and `/test/screen`. A scene, test card or step stays until you change it, reset it, set it back to `auto` or the feed restarts.

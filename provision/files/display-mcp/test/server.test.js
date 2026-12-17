@@ -7,14 +7,14 @@ import { startDisplayMcp } from '../server.js';
 
 const capability = '/mcp/' + 'a'.repeat(64);
 
-test('an actual MCP client can initialize, list, show and clear through the feed', { timeout: 15000 }, async t => {
+test('an actual MCP client can initialize, list, show, clear and switch night mode through the feed', { timeout: 15000 }, async t => {
   const received = [];
   const feed = http.createServer(async (req, res) => {
     const chunks=[]; for await (const chunk of req) chunks.push(chunk);
     const input=JSON.parse(Buffer.concat(chunks).toString() || '{}');
     received.push({ method: req.method, path: req.url, input });
     res.writeHead(200, {'Content-Type':'application/json'});
-    res.end(JSON.stringify(req.method === 'POST' ? {id:'shown-1',kind:'text',orientation:'landscape',createdAt:1000,expiresAt:61000} : {cleared:true}));
+    res.end(JSON.stringify(req.url === '/api/screen' ? {screen:'full',fullUntil:null} : req.method === 'POST' ? {id:'shown-1',kind:'text',orientation:'landscape',createdAt:1000,expiresAt:61000} : {cleared:true}));
   });
   await new Promise(resolve => feed.listen(0,'127.0.0.1',resolve));
   t.after(() => new Promise(resolve => { feed.closeAllConnections(); feed.close(resolve); }));
@@ -23,12 +23,14 @@ test('an actual MCP client can initialize, list, show and clear through the feed
   const client = new Client({name:'tv-display-tests',version:'1.0.0'});
   t.after(() => client.close());
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}${capability}`)));
-  const list = await client.listTools(); assert.deepEqual(list.tools.map(tool=>tool.name).sort(),['tv_clear','tv_show']);
+  const list = await client.listTools(); assert.deepEqual(list.tools.map(tool=>tool.name).sort(),['tv_clear','tv_screen','tv_show']);
   const shown = await client.callTool({name:'tv_show',arguments:{kind:'text',text:'The train leaves at 14:35'}});
   assert.equal(shown.isError,undefined); assert.equal(shown.structuredContent.id,'shown-1');
   const cleared = await client.callTool({name:'tv_clear',arguments:{id:'shown-1'}});
   assert.equal(cleared.structuredContent.cleared,true);
-  assert.deepEqual(received,[{method:'POST',path:'/api/display',input:{kind:'text',text:'The train leaves at 14:35'}},{method:'DELETE',path:'/api/display',input:{id:'shown-1'}}]);
+  const woken = await client.callTool({name:'tv_screen',arguments:{mode:'full'}});
+  assert.equal(woken.structuredContent.screen,'full');
+  assert.deepEqual(received,[{method:'POST',path:'/api/display',input:{kind:'text',text:'The train leaves at 14:35'}},{method:'DELETE',path:'/api/display',input:{id:'shown-1'}},{method:'POST',path:'/api/screen',input:{mode:'full'}}]);
 });
 
 test('capability path and browser origin block unauthorized access', { timeout: 10000 }, async t => {

@@ -14,7 +14,7 @@ A TV on the wall of a garden office that shows the few things worth a glance, an
 - **When someone comes to the door:** the front-door camera fills the right-hand side at once, and goes away 30 seconds after they leave.
 - **Music and phones:** the TV is an AirPlay screen and a Spotify speaker called "Garden Office TV". A phone held upright shows in the right-hand column; held sideways, it fills the screen. While Spotify plays, the bottom-right photo becomes the album cover.
 
-In the evening the screen dims, and during a video call it hides anything private.
+In the evening the screen dims, and from 8pm to 7am it shows only a dim clock that drifts slowly, so the TV can stay on all night; ask the voice assistant and the full screen comes back for three hours. During a video call it hides anything private.
 
 ## What it is made of
 

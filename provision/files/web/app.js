@@ -78,6 +78,8 @@ function tickClock() {
   $("time").textContent = clockText(now);
   alignFigures();
   $("date").textContent = dateFormat.format(now).replace(",", "");
+  $("night-time").textContent = $("time").textContent;
+  $("night-date").textContent = $("date").textContent;
   setTimeout(tickClock, 60_000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 50);
 }
 tickClock();
@@ -782,6 +784,19 @@ function countdowns() {
   if (!lines.length && countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
 }
 
+// --- Night: the clock drifts round the middle so no part of the panel stays lit ------------
+// Two slow sine waves of the time (47 and 29 minutes round), so the path rarely repeats; at
+// most about a pixel a second, gliding between steps (index.html, #night).
+const DRIFT_EVERY_MS = 30_000;
+function drift() {
+  const minutes = Date.now() / 60_000;
+  const clock = $("night").querySelector(".clock");
+  clock.style.setProperty("--dx", `${(520 * Math.sin((2 * Math.PI * minutes) / 47)).toFixed(1)}px`);
+  clock.style.setProperty("--dy", `${(300 * Math.sin((2 * Math.PI * minutes) / 29 + 1)).toFixed(1)}px`);
+}
+drift();
+setInterval(drift, DRIFT_EVERY_MS);
+
 // --- The end of the day and call mode -------------------------------------------------------
 // The feed says which (lib/screen-mode.js). On a fresh page they apply at once, without their
 // transitions; after that the dim comes on over 30 seconds and the rest over about a second.
@@ -792,6 +807,7 @@ function renderModes() {
   if (firstModes) body.classList.add("instant");
   body.classList.toggle("call", Boolean(screen.call));
   body.classList.toggle("dim", screen.evening === "dim");
+  body.classList.toggle("night", screen.evening === "night");
   body.classList.toggle("done-today", screen.evening === "done" && Number.isFinite(screen.doneToday));
   weather.setRate(screen.call ? 0.5 : 1);
   if (firstModes) {

@@ -90,6 +90,10 @@ test("demo mode shows only made-up data and stock photos, refuses the live pictu
     const demo = JSON.parse(state);
     assert.ok(demo.demo);
     assert.deepEqual(demo.photos, ["/demo-photos/lake.jpg"]);
+    assert.equal(demo.screen.evening, null, "the full screen, whatever the time");
+    await call(feed.port, "/test/screen", { evening: "night" });
+    assert.equal((await call(feed.port, "/api/state")).body.screen.evening, "night", "the night clock, to photograph");
+    await call(feed.port, "/test/screen", { evening: "auto" });
     assert.equal(demo.takeover.active, false, "the door stays hidden");
     assert.equal(demo.spotify, null, "nor what Chris is listening to");
     assert.deepEqual(demo.exceptions, [
