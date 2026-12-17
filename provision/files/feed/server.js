@@ -206,7 +206,7 @@ export async function startFeed({
   let parcel = null; // {at}
   let parcelStill = null; // {type, data, at}
 
-  // Chris's photos for the screen, put there once a day by photos/sync-favourites.sh.
+  // Chris's photos for the screen, put there twice a day by photos/sync-favourites.sh.
   const photosDir = env.PHOTOS_DIR ?? (stateDir ? path.join(stateDir, "photos") : null);
   let photos = [];
   function scanPhotos() {

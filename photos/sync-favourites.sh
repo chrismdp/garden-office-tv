@@ -1,9 +1,11 @@
 #!/bin/bash
-# Once a day, put 20 photos from Chris's Apple Photos Favourites into the picture frame on
+# Twice a day, put 20 photos from Chris's Apple Photos Favourites into the picture frame on
 # the Factory Floor TV: up to 10 taken on this calendar date (give or take 3 days) in past
 # years, then random favourites to make up 20. Runs on this Mac (the LaunchAgent from
-# provision/mac/install-photos-agent.sh starts it at 04:10 and once at load).
+# provision/mac/install-photos-agent.sh starts it at 04:10 and 13:10, and once at load).
 #
+#   0. A Photos that does not answer within a minute is killed first, so a hung Photos
+#      cannot stop every run after it; a Photos this run opened is quit at the end.
 #   1. Photos itself, driven by export-favourites.applescript, exports the 20 favourites
 #      (photos, not videos), downloading any original that lives only in iCloud. Any it
 #      cannot get are skipped. This needs only permission to control Photos.
@@ -43,11 +45,29 @@ if [ "${1:-}" = "--from" ]; then
   picked="(test folder)"
 else
   src="$work/export"
+  # A Photos left hung by an earlier run still takes Apple events but never answers them, so
+  # every export after it times out. Ask it something small first; if it cannot answer in a
+  # minute, kill it, and the export starts a fresh one.
+  was_running=0
+  pgrep -xq Photos && was_running=1
+  if [ "$was_running" -eq 1 ] && ! osascript -e 'with timeout of 60 seconds' \
+      -e 'tell application "Photos" to count albums' -e 'end timeout' >/dev/null 2>&1; then
+    pkill -9 -x Photos || true
+    for _ in $(seq 20); do pgrep -xq Photos || break; sleep 0.5; done
+    log "Photos did not answer, so it was killed"
+    was_running=0
+  fi
   # AppleScript drives Photos itself, so the only permission needed is to control Photos
   # (asked once by macOS), never access to the whole disk.
   if ! picked="$(osascript "$(dirname "$0")/export-favourites.applescript" "$count" "$src" \
       2> "$work/photos.err")"; then
+    [ "$was_running" -eq 1 ] || pkill -9 -x Photos || true
     fail "cannot export from Photos: $(tail -n 1 "$work/photos.err")"
+  fi
+  # Leave Photos as it was found: one this run opened does not stay open until the next.
+  if [ "$was_running" -eq 0 ]; then
+    osascript -e 'with timeout of 60 seconds' -e 'tell application "Photos" to quit' \
+      -e 'end timeout' >/dev/null 2>&1 || pkill -9 -x Photos || true
   fi
 fi
 
@@ -68,7 +88,7 @@ while IFS= read -r -d '' file; do
 done < <(find "$src" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.heic' \
   -o -iname '*.png' -o -iname '*.tif' -o -iname '*.tiff' \) -print0)
 
-# Keep yesterday's set rather than empty the frame.
+# Keep the last set rather than empty the frame.
 [ "$made" -gt 0 ] || fail "no photos converted from $picked ($skipped could not be read)"
 
 # The directory sits in the feed's state directory, which only root can reach; the feed

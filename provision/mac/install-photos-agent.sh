@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the daily photo sync on this Mac as a user LaunchAgent (04:10 every day, and
+# Install the photo sync on this Mac as a user LaunchAgent (04:10 and 13:10 every day, and
 # once when it loads). Safe to rerun: an installed, loaded, unchanged agent reports
 # "0 change(s)".
 set -euo pipefail
