@@ -905,7 +905,7 @@ events.addEventListener("state", (ev) => {
   applyTakeover(); // first: the door never waits for anything else
   display.set(state.display ?? null, { door: Boolean(state.takeover?.active), video: Boolean(state.airplay?.on) });
   airplay.setOn(state.airplay?.on ? state.airplay.src ?? "airplay" : null, state.airplay?.publisher ?? null);
-  camera.setWanted(Boolean(state.ha?.connected) && !state.demo); // demo mode: no camera at all
+  camera.setWanted(Boolean(state.ha?.connected) && !state.demo && !state.phone); // demo mode and the phone: no camera at all
   camera.setFrames({ still: Boolean(state.camera?.stillFresh), live: Boolean(state.camera?.liveFresh) });
   renderModes();
   renderNumbers();
@@ -918,7 +918,8 @@ events.addEventListener("state", (ev) => {
 });
 
 // --- Heartbeat: the feed restarts the kiosk when these stop (a crashed or frozen page) -----
-const beat = () => fetch("/api/heartbeat", { method: "POST" }).catch(() => {});
+// The phone's view (the feed's phone port) is not the screen, and beats for nothing.
+const beat = () => { if (!state?.phone) fetch("/api/heartbeat", { method: "POST" }).catch(() => {}); };
 beat();
 setInterval(beat, 15_000);
 

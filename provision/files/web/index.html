@@ -383,6 +383,42 @@
   /* Upright, the box takes the picture's own shape (--aspect, width over height, airplay.js). */
   #airplay.aside.portrait { left: calc(1804px - 480px * var(--aspect, 0.5)); top: 452px; width: calc(480px * var(--aspect, 0.5)); height: 480px; }
   #airplay video { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+  /* --- The phone: the same page, one column, from the feed's phone port ---------------
+     Narrower than a TV, the dashboard stacks: the clock and the office, the cards, the
+     goals, the factories and usage, the house with its line (the car, the battery, the
+     panels), then the portfolio. No photos, music, camera, door or phone's picture (the phone
+     port hands none out), and the evening dim, night and call mode stay on the TV: the phone
+     is Chris's own. The TV's sizes are kept and the whole column zoomed to the phone's width. */
+  @media (max-width: 900px) {
+    html, body { height: auto; overflow: auto; cursor: auto; -webkit-text-size-adjust: 100%; }
+    #screen {
+      position: static; width: auto; height: auto; transform: none !important; zoom: 0.6;
+      display: flex; flex-direction: column; gap: 40px;
+      padding: calc(40px + env(safe-area-inset-top)) 32px calc(48px + env(safe-area-inset-bottom));
+    }
+    #left, .stats { display: contents; }
+    #left > .clock { order: 1; }
+    #exceptions { order: 2; position: relative; left: auto; right: auto; bottom: auto; }
+    #exceptions:empty { display: none; }
+    #tv-display { order: 3; }
+    .swap { order: 4; flex: none; height: 520px; }
+    #flow { order: 5; }
+    #right { order: 6; position: relative; left: auto; right: auto; top: auto; bottom: auto; display: block; }
+    #markets { order: 7; }
+    #marks { order: 8; position: static; }
+    #marks:empty { display: none; }
+    .stats, .stat { margin: 0; }
+    #house { aspect-ratio: 1184 / 936; }
+    #photos, #music, #voice, #night, #dim, #airplay, #takeover, .card .still { display: none !important; }
+    .card { height: auto; min-height: 68px; padding-top: 14px; padding-bottom: 14px; white-space: normal; display: grid; grid-template-columns: 10px 1fr; column-gap: 16px; row-gap: 4px; }
+    .card .what { white-space: normal; }
+    .card .why { grid-column: 2; margin-left: 0; white-space: normal; }
+    #tv-display { position: relative; left: auto; top: auto; width: auto; height: 360px; transition: none; }
+    #tv-display:not(.shown) { display: none; }
+    #tv-display img { display: none !important; }
+    body.call .tile, body.call .swap, body.call #markets, body.call #house-line { opacity: 1; }
+  }
 </style>
 </head>
 <body>

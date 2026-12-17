@@ -1,4 +1,5 @@
-// The Factory Floor feed service. Listens on 127.0.0.1 only.
+// The Factory Floor feed service. Listens on 127.0.0.1, and for the phone's read-only view
+// on PHONE_PORT to Tailscale addresses only (lib/phone.js).
 //
 // It serves the screen's page, pushes state to it over server-sent events, links the door
 // decoder (go2rtc on chris-mini) to Home Assistant's camera and the page to the decoder, only
@@ -50,6 +51,7 @@ import { initialSpotify, stepSpotify, spotifyView } from "./lib/spotify.js";
 import { voiceView } from "./lib/voice.js";
 import { demoSnapshot, demoMinutes, DEMO_PHOTO, DEMO_MAX_MINUTES } from "./lib/demo.js";
 import { createDisplay, DisplayInputError, demoDisplay } from "./lib/display.js";
+import { tailnetAddress, phoneHost, phoneSnapshot } from "./lib/phone.js";
 
 const HOST = "127.0.0.1";
 const SLOT_COUNT = 9; // the most projects the state carries
@@ -95,6 +97,10 @@ const TYPES = {
 export async function startFeed({
   env = process.env,
   port = Number(env.FEED_PORT ?? 4180),
+  // The phone's read-only view (lib/phone.js): off unless PHONE_PORT is set.
+  phonePort = env.PHONE_PORT ? Number(env.PHONE_PORT) : null,
+  phoneHostName = "::",
+  phoneCaller = tailnetAddress,
   webRoot = env.FEED_WEB_ROOT ?? "/opt/factory-floor/web",
   stateDir = env.STATE_DIRECTORY ?? null,
   log = (line) => console.log(line),
@@ -438,7 +444,7 @@ export async function startFeed({
     const body = JSON.stringify(snap);
     if (!force && body === lastSent) return;
     lastSent = body;
-    for (const c of clients) sse(c.res, "state", snap);
+    for (const c of clients) sse(c.res, "state", c.phone ? phoneSnapshot(snap) : snap);
   }
 
   setInterval(() => { for (const c of clients) c.res.write(": keepalive\n\n"); }, 25_000).unref();
@@ -1169,8 +1175,50 @@ export async function startFeed({
   boundPort = server.address().port;
   log(`feed: listening on http://${HOST}:${boundPort}`);
 
+  // --- The phone's view: reads only, Tailscale only (lib/phone.js) -----------------------------
+  let phoneServer = null;
+  let phoneBound = null;
+  const phoneRefused = (res) => json(res, 404, { error: "not found" });
+  if (phonePort != null) {
+    phoneServer = http.createServer((req, res) => {
+      if (!phoneCaller(req.socket.remoteAddress)) { req.socket.destroy(); return; }
+      if (!phoneHost(req.headers.host, phoneBound)) return json(res, 421, { error: "wrong host" });
+      if (req.method !== "GET") return phoneRefused(res);
+      const url = new URL(req.url, `http://${req.headers.host}`);
+      try {
+        switch (url.pathname) {
+          case "/healthz":
+            return json(res, 200, { ok: true });
+          case "/api/state":
+            return json(res, 200, phoneSnapshot(snapshot()));
+          case "/events": {
+            res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+            const c = { res, phone: true };
+            clients.add(c);
+            sse(res, "state", phoneSnapshot(snapshot()));
+            req.on("close", () => clients.delete(c));
+            return;
+          }
+          case "/camera.mjpeg":
+          case "/parcel":
+            return phoneRefused(res);
+          default:
+            if (url.pathname.startsWith("/photos/") || url.pathname.startsWith("/demo-photos/")) return phoneRefused(res);
+            return serveStatic(req, res, url.pathname);
+        }
+      } catch (err) {
+        log(`feed: phone ${url.pathname} failed (${err.message})`);
+        if (!res.headersSent) json(res, 500, { error: "failed" });
+      }
+    });
+    await new Promise((resolve) => phoneServer.listen(phonePort, phoneHostName, resolve));
+    phoneBound = phoneServer.address().port;
+    log(`feed: the phone's view on port ${phoneBound}, Tailscale addresses only`);
+  }
+
   return {
     port: boundPort,
+    phonePort: phoneBound,
     poll, // See It Done, GitHub and the files now, rather than at the next minute
     flowRead: () => flowInFlight, // the flow read in flight, settled when there is none
     yearRead: () => yearInFlight, // the factory's year read in flight, settled when there is none
@@ -1189,9 +1237,10 @@ export async function startFeed({
       for (const c of clients) c.res.end();
       // Close the listener, then every connection still open (event streams, a camera
       // stream, a request in flight), so nothing holds the process up.
-      const closed = new Promise((resolve) => server.close(resolve));
+      const closed = [server, phoneServer].filter(Boolean).map((s) => new Promise((resolve) => s.close(resolve)));
       server.closeAllConnections();
-      await closed;
+      phoneServer?.closeAllConnections();
+      await Promise.all(closed);
     },
   };
 }
