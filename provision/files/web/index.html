@@ -398,11 +398,13 @@
       padding: calc(40px + env(safe-area-inset-top)) 32px calc(48px + env(safe-area-inset-bottom));
     }
     #left, .stats { display: contents; }
+    /* Each piece is a flex item of the column: never wider than it, whatever its text. */
+    #left > .clock, #exceptions, #tv-display, .swap, #flow, #right, #markets, #marks { min-width: 0; max-width: 100%; box-sizing: border-box; }
     #left > .clock { order: 1; }
     #exceptions { order: 2; position: relative; left: auto; right: auto; bottom: auto; }
     #exceptions:empty { display: none; }
     #tv-display { order: 3; }
-    .swap { order: 4; flex: none; height: 520px; }
+    .swap { order: 4; flex: none; height: 640px; }
     #flow { order: 5; }
     #right { order: 6; position: relative; left: auto; right: auto; top: auto; bottom: auto; display: block; }
     #markets { order: 7; }
