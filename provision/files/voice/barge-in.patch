@@ -1,13 +1,14 @@
 diff --git a/linux_voice_assistant/barge_in.py b/linux_voice_assistant/barge_in.py
 new file mode 100644
-index 0000000..bcd9e34
+index 0000000..7c08abe
 --- /dev/null
 +++ b/linux_voice_assistant/barge_in.py
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,61 @@
 +"""Hearing someone start to speak over a spoken reply, so the reply can stop and the satellite can listen."""
 +
 +from typing import Optional
 +
++import numpy as np
 +from pymicro_vad import MicroVad
 +
 +_FRAME_BYTES = 320  # 10 ms of 16 kHz 16-bit mono, what the VAD takes
@@ -17,16 +18,20 @@ index 0000000..bcd9e34
 +    """
 +    Says when someone has been speaking for long enough to mean it.
 +    Short gaps between words do not start the count again, so a word that trails off still counts.
++    Speech must also be loud enough: what is left of a reply's echo after cancelling still sounds like speech to the VAD,
++    but much quieter than someone speaking near the microphone.
 +    """
 +
-+    def __init__(self, speech_ms: int = 300, threshold: float = 0.5, vad: Optional[MicroVad] = None) -> None:
++    def __init__(self, speech_ms: int = 300, threshold: float = 0.5, min_level: float = 700.0, vad: Optional[MicroVad] = None) -> None:
 +        """
 +        :param speech_ms: Milliseconds of speech before :meth:`process` says yes.
 +        :param threshold: VAD probability that counts as speech.
++        :param min_level: Loudness (RMS of 16-bit samples) below which a frame is not counted as speech. 700 is about -33 dBFS.
 +        :param vad: The voice activity detector, a new :class:`MicroVad` when None.
 +        """
 +        self._speech_ms = speech_ms
 +        self._threshold = threshold
++        self._min_level = min_level
 +        self._vad = vad if vad is not None else MicroVad()
 +        self._buffer = bytearray()
 +        self._heard_ms = 0
@@ -47,12 +52,19 @@ index 0000000..bcd9e34
 +        while len(self._buffer) >= _FRAME_BYTES:
 +            frame = bytes(self._buffer[:_FRAME_BYTES])
 +            del self._buffer[:_FRAME_BYTES]
-+            if self._vad.process_10ms(frame) >= self._threshold:
++            probability = self._vad.process_10ms(frame)
++            if probability >= self._threshold and _level(frame) >= self._min_level:
 +                self._heard_ms += 10
 +            else:
 +                # A gap counts against the speech twice as fast as speech builds it
 +                self._heard_ms = max(0, self._heard_ms - 20)
 +        return self._heard_ms >= self._speech_ms
++
++
++def _level(frame: bytes) -> float:
++    """Loudness (RMS) of 16-bit little-endian PCM."""
++    samples = np.frombuffer(frame, dtype="<i2").astype(np.float32)
++    return float(np.sqrt(np.mean(samples**2)))
 diff --git a/linux_voice_assistant/satellite.py b/linux_voice_assistant/satellite.py
 index 6bf6dec..aa9a347 100644
 --- a/linux_voice_assistant/satellite.py
@@ -322,10 +334,10 @@ index d005f89..2e83868 100644
  
 diff --git a/tests/unit/test_satellite_barge_in.py b/tests/unit/test_satellite_barge_in.py
 new file mode 100644
-index 0000000..6bc8925
+index 0000000..4cecd77
 --- /dev/null
 +++ b/tests/unit/test_satellite_barge_in.py
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,255 @@
 +"""Speaking over a reply stops it and starts the next turn; "stop" ends the conversation without another word or sound."""
 +
 +from unittest.mock import MagicMock
@@ -549,24 +561,31 @@ index 0000000..6bc8925
 +        return vad
 +
 +    def test_needs_speech_for_long_enough(self):
-+        onset = SpeechOnset(speech_ms=100, vad=self._vad([0.9] * 10))
++        onset = SpeechOnset(speech_ms=100, min_level=0, vad=self._vad([0.9] * 10))
 +
 +        assert not onset.process(b"\0" * 320 * 9)
 +        assert onset.process(b"\0" * 320)
 +
++    def test_quiet_speech_is_the_reply_s_echo(self):
++        quiet = np.full(160 * 20, 500, dtype=np.int16).tobytes()
++        loud = np.full(160 * 20, 2000, dtype=np.int16).tobytes()
++
++        assert not SpeechOnset(speech_ms=100, vad=self._vad([0.9] * 20)).process(quiet)
++        assert SpeechOnset(speech_ms=100, vad=self._vad([0.9] * 20)).process(loud)
++
 +    def test_a_short_gap_does_not_start_again(self):
-+        onset = SpeechOnset(speech_ms=100, vad=self._vad([0.9] * 6 + [0.1] + [0.9] * 6))
++        onset = SpeechOnset(speech_ms=100, min_level=0, vad=self._vad([0.9] * 6 + [0.1] + [0.9] * 6))
 +
 +        assert onset.process(b"\0" * 320 * 13)
 +
 +    def test_silence_takes_it_back(self):
-+        onset = SpeechOnset(speech_ms=100, vad=self._vad([0.9] * 5 + [0.1] * 5 + [0.9] * 5))
++        onset = SpeechOnset(speech_ms=100, min_level=0, vad=self._vad([0.9] * 5 + [0.1] * 5 + [0.9] * 5))
 +
 +        assert not onset.process(b"\0" * 320 * 15)
 +
 +    def test_keeps_part_frames_for_the_next_block(self):
 +        vad = self._vad([0.9] * 3)
-+        onset = SpeechOnset(speech_ms=30, vad=vad)
++        onset = SpeechOnset(speech_ms=30, min_level=0, vad=vad)
 +
 +        assert not onset.process(b"\0" * 500)
 +        assert onset.process(b"\0" * 460)
