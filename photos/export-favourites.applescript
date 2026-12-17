@@ -3,6 +3,7 @@
 -- favourites to make up N.
 -- Usage: osascript export-favourites.applescript <count> <folder>
 -- Needs only permission to control Photos; Photos downloads any original kept in iCloud.
+-- Prints what it picked, and how many it could not export with the first reason Photos gave.
 property onThisDayMax : 10
 property windowDays : 3
 
@@ -22,14 +23,21 @@ on run argv
 		end repeat
 	end tell
 	set picks to my pickOrder(taken, current date, wanted)
+	set failed to 0
+	set firstError to ""
 	tell application "Photos"
 		repeat with i in item 1 of picks
 			try
 				export {item (contents of i) of pool} to dest with using originals
+			on error msg number n
+				set failed to failed + 1
+				if firstError is "" then set firstError to msg & " (" & (n as text) & ")"
 			end try
 		end repeat
 	end tell
-	return ((count of item 1 of picks) as text) & " of " & ((count of pool) as text) & " favourites, " & ((item 2 of picks) as text) & " from this day"
+	set report to ((count of item 1 of picks) as text) & " of " & ((count of pool) as text) & " favourites, " & ((item 2 of picks) as text) & " from this day"
+	if failed > 0 then set report to report & ", " & (failed as text) & " not exported: " & firstError
+	return report
 end run
 
 -- Which photos to send, as {indices into takenDates, how many of them are from this day}: up to
