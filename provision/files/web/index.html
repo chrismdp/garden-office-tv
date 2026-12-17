@@ -404,7 +404,9 @@
     #exceptions { order: 2; position: relative; left: auto; right: auto; bottom: auto; }
     #exceptions:empty { display: none; }
     #tv-display { order: 3; }
-    .swap { order: 4; flex: none; height: 640px; }
+    /* The goals take the height they need: app.js shows up to three in each period. */
+    .swap { order: 4; flex: none; height: auto; }
+    #goals { min-height: 1px; }
     #flow { order: 5; }
     #right { order: 6; position: relative; left: auto; right: auto; top: auto; bottom: auto; display: block; }
     #markets { order: 7; }
