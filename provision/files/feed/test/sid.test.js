@@ -161,7 +161,7 @@ test("goalsFrom gives the week, month, quarter and year as titles, each its own,
     group("year", "This year", ["Y1"]),
     group("later", "Later", ["L1"]),
   ]);
-  assert.deepEqual(goals, { today: [], week: ["W1", "W2"], month: ["M1"], quarter: ["Q1", "Q2"], year: ["Y1"] });
+  assert.deepEqual({ ...goals, ids: undefined }, { today: [], week: ["W1", "W2"], month: ["M1"], quarter: ["Q1", "Q2"], year: ["Y1"], ids: undefined });
 });
 
 test("goalsFrom carries only what the page draws", () => {

@@ -251,7 +251,7 @@ export function buildRule({ facts, now }) {
   // The repository only where the factory's name does not already say it: "AWML · CI failed · awml-registry".
   const where = factory?.replace(/ /g, "").toLowerCase() === last.repo ? "" : ` \u00b7 ${last.repo}`;
   const text = factory ? `${factory} \u00b7 ${last.what ?? "Build"} failed${where}` : `${last.what ?? "Build"} failed \u00b7 ${last.repo}`;
-  return ex("build", text, `${day} ${clock(last.at)}${more}`);
+  return { ...ex("build", text, `${day} ${clock(last.at)}${more}`), repo: last.repo };
 }
 
 // A post in its first week that the facts file names hot (gaining reach today three standard
@@ -294,7 +294,7 @@ export const NEWS_FOR_MS = 3 * H;
 // A story in the BBC News billboard, for its first three hours there.
 export function newsRule({ news, now }) {
   if (!news?.fresh || !news.story || !(now.getTime() - news.since < NEWS_FOR_MS)) return null;
-  return ex("news", news.story.headline, `Leading BBC News since ${clock(news.since)}`);
+  return { ...ex("news", news.story.headline, `Leading BBC News since ${clock(news.since)}`), url: news.story.url ?? null };
 }
 
 // Which story leads and since when, {key, since}, or null with none. A story is known by its

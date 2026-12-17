@@ -51,7 +51,7 @@ import { initialSpotify, stepSpotify, spotifyView } from "./lib/spotify.js";
 import { voiceView } from "./lib/voice.js";
 import { demoSnapshot, demoMinutes, DEMO_PHOTO, DEMO_MAX_MINUTES } from "./lib/demo.js";
 import { createDisplay, DisplayInputError, demoDisplay } from "./lib/display.js";
-import { tailnetAddress, phoneHost, phoneSnapshot, nextHeaterSetting, sameOrigin } from "./lib/phone.js";
+import { tailnetAddress, phoneHost, phoneSnapshot, nextHeaterSetting, sameOrigin, sidWebUrl } from "./lib/phone.js";
 
 const HOST = "127.0.0.1";
 const SLOT_COUNT = 9; // the most projects the state carries
@@ -113,6 +113,8 @@ export async function startFeed({
   const decoderUrl = (env.DOOR_DECODER_URL ?? "http://127.0.0.1:1984").replace(/\/+$/, "");
   const sidConfigured = Boolean(env.SID_URL && env.SID_TOKEN);
   const githubConfigured = Boolean(env.GITHUB_TOKEN);
+  // See It Done's web pages, for the phone's links: SID_WEB_URL, or the API's address without "api.".
+  const sidWeb = sidWebUrl(env.SID_WEB_URL || env.SID_URL || "");
   const githubUrl = env.GITHUB_API_URL ?? GITHUB_API;
   log(`feed: starting; home assistant ${haConfigured ? "configured" : "not configured (no token file)"}; ` +
     `see it done ${sidConfigured ? "configured" : "not configured, showing sample data"}; ` +
@@ -444,7 +446,7 @@ export async function startFeed({
     const body = JSON.stringify(snap);
     if (!force && body === lastSent) return;
     lastSent = body;
-    for (const c of clients) sse(c.res, "state", c.phone ? phoneSnapshot(snap) : snap);
+    for (const c of clients) sse(c.res, "state", c.phone ? phoneSnapshot(snap, sidWeb) : snap);
   }
 
   setInterval(() => { for (const c of clients) c.res.write(": keepalive\n\n"); }, 25_000).unref();
@@ -1215,12 +1217,12 @@ export async function startFeed({
           case "/healthz":
             return json(res, 200, { ok: true });
           case "/api/state":
-            return json(res, 200, phoneSnapshot(snapshot()));
+            return json(res, 200, phoneSnapshot(snapshot(), sidWeb));
           case "/events": {
             res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
             const c = { res, phone: true };
             clients.add(c);
-            sse(res, "state", phoneSnapshot(snapshot()));
+            sse(res, "state", phoneSnapshot(snapshot(), sidWeb));
             req.on("close", () => clients.delete(c));
             return;
           }

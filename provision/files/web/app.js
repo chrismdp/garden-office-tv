@@ -164,6 +164,14 @@ document.querySelector('#office [data-key="heater"]').addEventListener("click", 
   if (!r?.ok) q.classList.remove("busy");
 });
 
+// --- Links, on the phone: a card, a goal, a factory's row or a usage figure opens its page ---
+// Only the phone's snapshot carries links (the feed's lib/phone.js), and only https ones open.
+document.addEventListener("click", (ev) => {
+  const el = ev.target.closest?.("[data-href]");
+  if (!el || !state?.phone || !PHONE_LAYOUT.matches || !/^https:\/\//.test(el.dataset.href)) return;
+  window.open(el.dataset.href, "_blank", "noopener");
+});
+
 // --- The build factories: their table above the portfolio, the warning and See It Done's own line under it
 function renderFactory(f) {
   renderFlow(f);
@@ -189,7 +197,8 @@ function renderFlow(f) {
     const trend = dim ? "" : r.trend === "faster" ? "faster" : r.trend === "slower" ? "slower" : "";
     const of = r.running != null && r.limit != null ? `<span class="of">/${r.limit}</span>` : "";
     const queued = r.queued > 0 ? ` <span class="${r.late && !dim ? "late" : "queued"}">+${r.queued}</span>` : "";
-    return `<tr class="${dim ? "dim" : ""}"><th>${esc(r.name)}</th>` +
+    const href = r.href ? ` data-href="${esc(r.href)}"` : "";
+    return `<tr class="${dim ? "dim" : ""}"${href}><th>${esc(r.name)}</th>` +
       `<td>${fig(r.merged, behind)}<span class="avg"> / ${fig(r.perDay)}</span></td>` +
       `<td>${fig(r.lead, trend)}<span class="avg"> / ${fig(r.leadWeek)}</span></td>` +
       `<td>${fig(r.running)}${of}${queued}</td></tr>`;
@@ -270,7 +279,7 @@ function renderUsage(u) {
     const parts = [];
     if (t.session) parts.push(figure(t.session, ""));
     if (t.week) parts.push(figure(t.week, "week"));
-    return `${esc(t.name)} ${parts.join(" · ")}`;
+    return t.href ? `<span data-href="${esc(t.href)}">${esc(t.name)} ${parts.join(" · ")}</span>` : `${esc(t.name)} ${parts.join(" · ")}`;
   }).join('<span class="sep">•</span>');
   if (el.dataset.html === html) return;
   el.dataset.html = html;
@@ -307,7 +316,9 @@ function goalsLines(goals, shown) {
   const group = (key, label, items) => {
     const more = items.length - shown[key];
     const lines = [{ cls: "head", label, text: label, more: more > 0 ? `+${more} more` : "" }];
-    for (const it of items.slice(0, shown[key])) lines.push({ cls: it.overdue ? "item overdue" : "item", text: it.title });
+    items.slice(0, shown[key]).forEach((it, i) => {
+      lines.push({ cls: it.overdue ? "item overdue" : "item", text: it.title, href: goals.hrefs?.[key]?.[i] ?? null });
+    });
     out.push({ cls: key, lines });
   };
   const today = goals.today ?? [];
@@ -336,6 +347,7 @@ function drawGoals(el, groups) {
       const label = document.createElement("span");
       label.textContent = line.cls === "head" ? line.label : line.text;
       row.append(label);
+      if (line.href) row.dataset.href = line.href; // the phone's link (state.phone only)
       if (line.counts?.length) {
         const right = document.createElement("span");
         right.className = "counts";
@@ -741,6 +753,7 @@ function renderExceptions(list) {
       cards.set(e.id, el);
     }
     el.classList.toggle("urgent", Boolean(e.urgent));
+    if (e.href) el.dataset.href = e.href; else delete el.dataset.href; // the phone's link
     setText(el.querySelector(".what"), e.text);
     setText(el.querySelector(".why"), e.why ?? "");
     const img = el.querySelector(".still img");

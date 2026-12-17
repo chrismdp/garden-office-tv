@@ -95,8 +95,11 @@ export async function fetchGoals(baseUrl, token, fetchImpl = fetch) {
 
 // The goals as the page draws them: today (missed ones first, flagged overdue), then the
 // titles for the week, the month, the quarter and the year, each in See It Done's order. Later goals are left out.
+// ids: each goal's task id, in the same places, or null (the phone links each goal to it).
 export function goalsFrom(groups) {
-  const titles = (id) => groups.filter((g) => g?.id === id).flatMap((g) => g.goals ?? []).map((x) => String(x.title ?? ""));
+  const goalsIn = (id) => groups.filter((g) => g?.id === id).flatMap((g) => g.goals ?? []);
+  const titles = (id) => goalsIn(id).map((x) => String(x.title ?? ""));
+  const ids = (id) => goalsIn(id).map((x) => (x.id == null ? null : String(x.id)));
   return {
     today: [
       ...titles("missed").map((title) => ({ title, overdue: true })),
@@ -106,5 +109,6 @@ export function goalsFrom(groups) {
     month: titles("month"),
     quarter: titles("quarter"),
     year: titles("year"),
+    ids: { today: [...ids("missed"), ...ids("today")], week: ids("week"), month: ids("month"), quarter: ids("quarter"), year: ids("year") },
   };
 }

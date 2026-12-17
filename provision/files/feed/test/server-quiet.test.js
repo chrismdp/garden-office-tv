@@ -210,6 +210,7 @@ test("the feed shows Chris's goals from See It Done, grouped for the page; a fai
       source: "live", stale: false, ready: true,
       today: [{ title: "Late one", overdue: true }, { title: "Due today", overdue: false }],
       week: [], month: ["This month's"], quarter: [], year: [],
+      ids: { today: ["g1", "g2"], week: [], month: ["g3"], quarter: [], year: [] },
     });
     goalsUp = false;
     t += 60_000;

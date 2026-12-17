@@ -424,6 +424,14 @@
     #office .q[data-key="heater"]:active { background: #262b35; }
     #office .q[data-key="heater"]::after { content: "\2192\00a0" attr(data-next); font-size: 26px; color: var(--soft); }
     #office .q[data-key="heater"].busy { opacity: 0.5; }
+    /* Anything with a page is a link: a chevron at its end says so (app.js opens it). */
+    [data-href] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    [data-href]:active { opacity: 0.6; }
+    .card[data-href] { grid-template-columns: 10px 1fr auto; }
+    .card[data-href] .why { grid-column: 2; }
+    .card[data-href]::after { content: "\203A"; grid-column: 3; grid-row: 1 / span 2; align-self: center; font-size: 40px; color: var(--quiet); }
+    #goals .item[data-href] { text-decoration: underline; text-decoration-color: #ffffff30; text-decoration-thickness: 2px; text-underline-offset: 7px; }
+    #factories tr[data-href] th::after, #usage [data-href]::after { content: " \203A"; color: var(--quiet); }
     #right { order: 8; position: relative; left: auto; right: auto; top: auto; bottom: auto; display: block; margin-top: -16px; }
     #marks { order: 9; position: static; }
     #marks:empty { display: none; }

@@ -12,6 +12,7 @@ const news = (extra) => ({ fresh: true, story, since: now.getTime() - 25 * M, ..
 test("news: a story in the BBC billboard raises a card with its headline and since when", () => {
   assert.deepEqual(newsRule({ news: news(), now }), {
     id: "news", rank: RANK.news, text: "Sample storm closes every airport", why: "Leading BBC News since 14:05",
+    url: "https://www.bbc.co.uk/news/live/abc",
   });
 });
 

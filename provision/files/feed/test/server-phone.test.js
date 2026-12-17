@@ -144,3 +144,30 @@ test("the phone's own page can set the heater, and nothing else can", async () =
     await ha.close();
   }
 });
+
+test("on the phone each card, goal, factory and usage figure links to its own page, and nothing else does", async () => {
+  const { cardHref, withLinks, sidWebUrl } = await import("../lib/phone.js");
+  const web = sidWebUrl("https://api.example.com/");
+  assert.equal(web, "https://example.com");
+  assert.equal(sidWebUrl("http://api.example.com"), null, "never a plain http page");
+  assert.equal(cardHref({ id: "decision-t42" }, web), "https://example.com/tasks/t42");
+  assert.equal(cardHref({ id: "decision-g1~t42" }, web), "https://example.com/tasks/g1~t42");
+  assert.equal(cardHref({ id: "decision-t42" }, null), null);
+  assert.equal(cardHref({ id: "needs-214" }, web), "https://github.com/chrismdp/seeitdone/issues/214");
+  assert.equal(cardHref({ id: "build", repo: "awml-registry" }, web), "https://github.com/chrismdp/awml-registry/actions");
+  assert.equal(cardHref({ id: "build", repo: "../evil" }, web), null);
+  assert.equal(cardHref({ id: "news", url: "https://www.bbc.co.uk/news/x" }, web), "https://www.bbc.co.uk/news/x");
+  for (const url of ["javascript:alert(1)", "http://www.bbc.co.uk/news/x", 'https://x" onclick="y']) {
+    assert.equal(cardHref({ id: "news", url }, web), null, url);
+  }
+  for (const id of ["car", "rain", "parcel", "load", "meeting"]) assert.equal(cardHref({ id }, web), null, id);
+
+  const linked = withLinks({
+    goals: { today: [{ title: "A" }], week: ["B"], ids: { today: ["t1"], week: [null] } },
+    factory: { factories: [{ name: "See It Done" }, { name: "AWML" }] },
+    usage: { tools: [{ name: "Claude" }, { name: "Codex" }] },
+  }, web);
+  assert.deepEqual(linked.goals.hrefs, { today: ["https://example.com/tasks/t1"], week: [null] });
+  assert.deepEqual(linked.factory.factories.map((r) => r.href), ["https://github.com/chrismdp/seeitdone/pulls", "https://github.com/chrismdp/awml/pulls"]);
+  assert.deepEqual(linked.usage.tools.map((t) => t.href), ["https://claude.ai/settings/usage", "https://chatgpt.com/codex/settings/usage"]);
+});
