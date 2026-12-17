@@ -397,20 +397,35 @@
       display: flex; flex-direction: column; gap: 40px;
       padding: calc(40px + env(safe-area-inset-top)) 32px calc(48px + env(safe-area-inset-bottom));
     }
-    #left, .stats { display: contents; }
+    #left, .stats, #left > .clock, #flow { display: contents; }
+    /* No clock: the phone has its own. Usage first, then the cards, the portfolio, every goal
+       (the page scrolls), the factories, the office's figures and the house. */
+    #left > .clock > :first-child { display: none; }
     /* Each piece is a flex item of the column: never wider than it, whatever its text. */
-    #left > .clock, #exceptions, #tv-display, .swap, #flow, #right, #markets, #marks { min-width: 0; max-width: 100%; box-sizing: border-box; }
-    #left > .clock { order: 1; }
+    #office, #exceptions, #tv-display, .swap, #flow > *, #right, #markets, #marks { min-width: 0; max-width: 100%; box-sizing: border-box; }
+    #usage { order: 1; }
     #exceptions { order: 2; position: relative; left: auto; right: auto; bottom: auto; }
     #exceptions:empty { display: none; }
     #tv-display { order: 3; }
-    /* The goals take the height they need: app.js shows up to three in each period. */
-    .swap { order: 4; flex: none; height: auto; }
+    #markets { order: 4; }
+    /* The goals take the height they need: on the phone app.js shows every one. */
+    .swap { order: 5; flex: none; height: auto; }
     #goals { min-height: 1px; }
-    #flow { order: 5; }
-    #right { order: 6; position: relative; left: auto; right: auto; top: auto; bottom: auto; display: block; }
-    #markets { order: 7; }
-    #marks { order: 8; position: static; }
+    #factories, #flow .warning, #runners { order: 6; }
+    #flow .warning, #runners { margin-top: -32px; }
+    #office { order: 7; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 20px 36px; }
+    #office .q { display: flex; align-items: baseline; gap: 10px; }
+    /* The heater is a button here: a tap toggles it between 19° and 12° (app.js). */
+    #office .q[data-key="heater"] {
+      cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none;
+      order: 1; flex: 1 1 100%; box-sizing: border-box; justify-content: center; padding: 18px 26px; border-radius: 999px;
+      background: #1d2129; box-shadow: inset 0 0 0 2px #3a414d; transition: opacity 200ms;
+    }
+    #office .q[data-key="heater"]:active { background: #262b35; }
+    #office .q[data-key="heater"]::after { content: "\2192\00a0" attr(data-next); font-size: 26px; color: var(--soft); }
+    #office .q[data-key="heater"].busy { opacity: 0.5; }
+    #right { order: 8; position: relative; left: auto; right: auto; top: auto; bottom: auto; display: block; margin-top: -16px; }
+    #marks { order: 9; position: static; }
     #marks:empty { display: none; }
     .stats, .stat { margin: 0; }
     #house { aspect-ratio: 1184 / 936; }

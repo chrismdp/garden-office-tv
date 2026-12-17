@@ -8,14 +8,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startFeed } from "../server.js";
-import { tailnetAddress, phoneHost } from "../lib/phone.js";
+import { tailnetAddress, phoneHost, nextHeaterSetting } from "../lib/phone.js";
+import { HOME } from "../lib/home.js";
+import { startFakeHa } from "./fake-ha.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(here, "../../web");
 
-function call(port, pathname, { method = "GET", host = `chris-mini:${port}` } = {}) {
+function call(port, pathname, { method = "GET", host = `chris-mini:${port}`, origin } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path: pathname, method, headers: { Host: host } }, (res) => {
+    const headers = { Host: host, ...(origin ? { Origin: origin } : {}) };
+    const req = http.request({ host: "127.0.0.1", port, path: pathname, method, headers }, (res) => {
       const chunks = [];
       res.on("data", (chunk) => chunks.push(chunk));
       res.on("end", () => resolve({ status: res.statusCode, raw: Buffer.concat(chunks).toString("utf8") }));
@@ -102,4 +105,42 @@ test("a caller off the tailnet gets nothing from the phone's port", async () => 
 test("without PHONE_PORT there is no phone listener", async () => {
   const feed = await startFeed({ env: {}, port: 0, webRoot, log: () => {} });
   try { assert.equal(feed.phonePort, null); } finally { await feed.close(); }
+});
+
+test("a tap on the heater toggles it between 19° and 12°", () => {
+  assert.equal(nextHeaterSetting(19), 12);
+  assert.equal(nextHeaterSetting(21), 12);
+  assert.equal(nextHeaterSetting(12), 19);
+  assert.equal(nextHeaterSetting(18.5), 19);
+  assert.equal(nextHeaterSetting(null), 19);
+});
+
+test("the phone's own page can set the heater, and nothing else can", async () => {
+  const ha = await startFakeHa();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    await withFeed({ env: { HA_URL: ha.url, HA_TOKEN: "x" }, phoneCaller: () => true }, async (feed) => {
+      const p = feed.phonePort;
+      for (let i = 0; i < 200 && !ha.seen.some((m) => m.type === "subscribe_entities"); i++) await sleep(10);
+      ha.push({ a: { [HOME.heater]: { s: "heat", a: { temperature: 19, current_temperature: 18 } } } });
+      await sleep(50);
+      const calls = () => ha.seen.filter((m) => m.type === "call_service" && m.domain === "climate");
+
+      // Another site's page, no Origin at all, the TV's own port: refused, Home Assistant untouched.
+      assert.equal((await call(p, "/api/heater", { method: "POST", origin: "http://evil.example.com" })).status, 403);
+      assert.equal((await call(p, "/api/heater", { method: "POST" })).status, 403);
+      assert.equal((await call(feed.port, "/api/heater", { method: "POST", host: `127.0.0.1:${feed.port}` })).status, 404);
+      assert.equal(calls().length, 0);
+
+      const r = await call(p, "/api/heater", { method: "POST", origin: `http://chris-mini:${p}` });
+      assert.equal(r.status, 200);
+      assert.deepEqual(JSON.parse(r.raw), { temperature: 12 });
+      assert.equal(calls().length, 1);
+      assert.equal(calls()[0].service, "set_temperature");
+      assert.deepEqual(calls()[0].target, { entity_id: HOME.heater });
+      assert.deepEqual(calls()[0].service_data, { temperature: 12 });
+    });
+  } finally {
+    await ha.close();
+  }
 });

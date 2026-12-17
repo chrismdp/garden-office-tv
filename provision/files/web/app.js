@@ -144,7 +144,25 @@ function renderOffice(home) {
   heater.classList.toggle("on", o?.heater?.heating === true);
   heater.classList.toggle("off", o?.heater?.heating !== true);
   setText(heater.querySelector(".l"), o?.heater?.on === false ? "Heater off" : "Heater");
+  // The phone's heater button names where a tap takes it (index.html, the phone's styles).
+  const setting = o?.heater?.setting;
+  heater.dataset.next = typeof setting === "number" && setting >= 19 ? "12°" : "19°";
+  if (setting !== heaterAsked) heater.classList.remove("busy");
 }
+
+// --- The heater, from the phone: a tap toggles it between 19° and 12° (the feed decides which)
+// Only on the phone's narrow layout, where it looks like a button; the TV never takes taps.
+let heaterAsked;
+const PHONE_LAYOUT = matchMedia("(max-width: 900px)");
+document.querySelector('#office [data-key="heater"]').addEventListener("click", async (ev) => {
+  const q = ev.currentTarget;
+  if (!state?.phone || !PHONE_LAYOUT.matches || q.classList.contains("busy")) return;
+  heaterAsked = state.home?.office?.heater?.setting;
+  q.classList.add("busy");
+  setTimeout(() => q.classList.remove("busy"), 8000); // Home Assistant did not change it
+  const r = await fetch("/api/heater", { method: "POST" }).catch(() => null);
+  if (!r?.ok) q.classList.remove("busy");
+});
 
 // --- The build factories: their table above the portfolio, the warning and See It Done's own line under it
 function renderFactory(f) {
@@ -349,7 +367,7 @@ function renderGoals(goals) {
   const shown = { today: Math.min(1, goals.today?.length ?? 0), week: 0, month: 0, quarter: 0, year: 0 };
   const fits = () => el.scrollHeight <= el.clientHeight;
   for (const group of ["today", ...GOAL_GROUPS.map(([k]) => k)]) {
-    const want = Math.min(GOALS_EACH, goals[group]?.length ?? 0);
+    const want = Math.min(state?.phone ? Infinity : GOALS_EACH, goals[group]?.length ?? 0); // the phone scrolls: every goal
     while (shown[group] < want) {
       shown[group] += 1;
       drawGoals(el, goalsLines(goals, shown));

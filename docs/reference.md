@@ -121,9 +121,9 @@ A figure turns red when it is out of the ordinary by Shewhart's rule, as Deming 
 
 ## On a phone
 
-The same page works on a phone. Open `http://<the box's Tailscale name>:4182` on any device signed in to the same tailnet. On a narrow screen, the page shows one column: the clock and the office, the cards, the goals, the factories and the Claude and Codex usage, the house with its line (the panels, the battery and the car), and then the portfolio. There are no photos, no music, no door camera and no phone pictures. The evening dim, night mode and call mode stay on the TV.
+The same page works on a phone. Open `http://<the box's Tailscale name>:4182` on any device signed in to the same tailnet. On a narrow screen, the page shows one column, without the clock: the Claude and Codex usage, the cards, the portfolio, every goal (the page scrolls), the factories, the office's figures and the house with its line (the panels, the battery and the car). The heater is a button there: a tap sets it to 12° when it is at 19° or above, and to 19° otherwise. There are no photos, no music, no door camera and no phone pictures. The evening dim, night mode and call mode stay on the TV.
 
-Port 4182 answers only addresses on the tailnet and only names that a tailnet device uses. It only reads: it serves the page and the state, and refuses the cameras, the photos, the parcel's still and every write. The TV's own port, 4180, still listens on 127.0.0.1 only. Demo mode shows on the phone too, as on the TV.
+Port 4182 answers only addresses on the tailnet and only names that a tailnet device uses. It serves the page and the state, and refuses the cameras, the photos and the parcel's still. Its one write is the heater, and only from its own page (the request's Origin must name the host it was sent to); the feed logs each change. The TV's own port, 4180, still listens on 127.0.0.1 only. Demo mode shows on the phone too, as on the TV.
 
 ## How it fits together
 

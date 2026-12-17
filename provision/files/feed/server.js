@@ -51,7 +51,7 @@ import { initialSpotify, stepSpotify, spotifyView } from "./lib/spotify.js";
 import { voiceView } from "./lib/voice.js";
 import { demoSnapshot, demoMinutes, DEMO_PHOTO, DEMO_MAX_MINUTES } from "./lib/demo.js";
 import { createDisplay, DisplayInputError, demoDisplay } from "./lib/display.js";
-import { tailnetAddress, phoneHost, phoneSnapshot } from "./lib/phone.js";
+import { tailnetAddress, phoneHost, phoneSnapshot, nextHeaterSetting, sameOrigin } from "./lib/phone.js";
 
 const HOST = "127.0.0.1";
 const SLOT_COUNT = 9; // the most projects the state carries
@@ -1175,7 +1175,31 @@ export async function startFeed({
   boundPort = server.address().port;
   log(`feed: listening on http://${HOST}:${boundPort}`);
 
-  // --- The phone's view: reads only, Tailscale only (lib/phone.js) -----------------------------
+  // --- The phone's view: reads, and the heater, Tailscale only (lib/phone.js) ------------------
+  // The one write: a tap on the heater toggles its target between 19° and 12°. The feed's only
+  // change to Home Assistant, and only from the phone's own page.
+  async function phoneHeater(req, res) {
+    if (!sameOrigin(req.headers.origin, req.headers.host)) return json(res, 403, { error: "wrong origin" });
+    if (demoOn()) return json(res, 409, { error: "demo mode" });
+    if (!haClient?.connected) return json(res, 503, { error: "home assistant offline" });
+    const from = houseView().office?.heater?.setting ?? null;
+    const temperature = nextHeaterSetting(from);
+    try {
+      await haClient.command({
+        type: "call_service",
+        domain: "climate",
+        service: "set_temperature",
+        target: { entity_id: HOME.heater },
+        service_data: { temperature },
+      });
+    } catch (err) {
+      log(`heater: not set from the phone (${err.message})`);
+      return json(res, 502, { error: err.message });
+    }
+    log(`heater: set to ${temperature}° from the phone (was ${from ?? "unknown"})`);
+    return json(res, 200, { temperature });
+  }
+
   let phoneServer = null;
   let phoneBound = null;
   const phoneRefused = (res) => json(res, 404, { error: "not found" });
@@ -1183,8 +1207,9 @@ export async function startFeed({
     phoneServer = http.createServer((req, res) => {
       if (!phoneCaller(req.socket.remoteAddress)) { req.socket.destroy(); return; }
       if (!phoneHost(req.headers.host, phoneBound)) return json(res, 421, { error: "wrong host" });
-      if (req.method !== "GET") return phoneRefused(res);
       const url = new URL(req.url, `http://${req.headers.host}`);
+      if (req.method === "POST" && url.pathname === "/api/heater") return phoneHeater(req, res);
+      if (req.method !== "GET") return phoneRefused(res);
       try {
         switch (url.pathname) {
           case "/healthz":
