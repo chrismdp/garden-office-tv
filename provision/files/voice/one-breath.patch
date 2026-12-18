@@ -52,8 +52,212 @@ index 61b8eb9..e1b1528 100644
                          detections, last_active = process_wake_words(state, wake_words, micro_inputs, oww_inputs, last_active, now)
                          for wake_word, detection in detections:
                              satellite.wakeup(wake_word, detection)
+diff --git a/linux_voice_assistant/command_recordings.py b/linux_voice_assistant/command_recordings.py
+new file mode 100644
+index 0000000..9746b46
+--- /dev/null
++++ b/linux_voice_assistant/command_recordings.py
+@@ -0,0 +1,198 @@
++"""Opt-in local archives of the audio sent for each voice command."""
++
++import contextlib
++import json
++import logging
++import os
++import threading
++import uuid
++import wave
++from datetime import datetime, timezone
++from pathlib import Path
++from typing import Any, BinaryIO, Dict, List, Optional, Tuple
++
++from .models import DetectionResult
++
++_LOGGER = logging.getLogger(__name__)
++
++
++class CommandRecordings:
++    """Write command audio incrementally and retain recognition metadata after it ends."""
++
++    def __init__(self, directory: Optional[Path], satellite_name: str) -> None:
++        self.directory = directory
++        self.satellite_name = satellite_name
++        self._lock = threading.RLock()
++        self._path: Optional[Path] = None
++        self._metadata: Optional[Dict[str, Any]] = None
++        self._streams: Dict[str, Tuple[BinaryIO, wave.Wave_write]] = {}
++        self._wake: Optional[Tuple[Optional[DetectionResult], List[Tuple[bytes, Optional[bytes]]]]] = None
++
++    @classmethod
++    def from_environment(cls, satellite_name: str) -> "CommandRecordings":
++        """Read the optional archive directory without changing assistant preferences."""
++        directory = os.environ.get("LVA_COMMAND_RECORDINGS_DIR", "").strip()
++        return cls(Path(directory) if directory else None, satellite_name)
++
++    def wake(self, detection: Optional[DetectionResult], blocks: List[Tuple[bytes, Optional[bytes]]]) -> None:
++        """Hold the audio a wake word was heard in, until the command it starts is recorded."""
++        if self.directory is not None:
++            self._wake = (detection, blocks)
++
++    def start(self, wake_word_phrase: str, trigger: str) -> None:
++        """Open a separate archive for a command, including follow-up turns."""
++        if self.directory is None:
++            return
++        with self._lock:
++            try:
++                self.close("superseded")
++                self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
++                self.directory.chmod(0o700)
++                command_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ-") + uuid.uuid4().hex[:12]
++                self._path = self.directory / command_id
++                self._path.mkdir(mode=0o700)
++                self._metadata = {
++                    "id": command_id,
++                    "satellite": self.satellite_name,
++                    "started_at": self._now(),
++                    "wake_word_phrase": wake_word_phrase,
++                    "trigger": trigger,
++                    "sample_rate": 16000,
++                    "sample_width_bytes": 2,
++                    "channels": 1,
++                    "samples": 0,
++                    "raw_channel_available": None,
++                    "transcript_source": "home_assistant_stt",
++                    "reference_verified": False,
++                    "status": "recording",
++                    "events": [],
++                }
++                for name in ("processed", "raw"):
++                    stream = self._private_file(self._path / (name + ".wav"))
++                    writer = wave.open(stream, "wb")
++                    self._streams[name] = (stream, writer)
++                    writer.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
++                    writer.writeframes(b"")
++                    stream.flush()
++                wake, self._wake = self._wake, None
++                if wake is not None and trigger == "wake_word":
++                    self._write_wake(*wake)
++                self._write_metadata()
++            except (OSError, ValueError, wave.Error):
++                self._failed()
++
++    def _write_wake(self, detection: Optional[DetectionResult], blocks: List[Tuple[bytes, Optional[bytes]]]) -> None:
++        """Save what woke the satellite: prewake.wav as the wake word model heard it, prewake-raw.wav before gain."""
++        if self._path is None or self._metadata is None:
++            return
++        if detection is not None:
++            self._metadata["wake_word_id"] = detection.wake_word_id
++            self._metadata["wake_word_score"] = None if detection.score is None else float(detection.score)
++        for name, audio in (
++            ("prewake", b"".join(processed for processed, _ in blocks)),
++            ("prewake-raw", b"".join(processed if raw is None else raw for processed, raw in blocks)),
++        ):
++            with self._private_file(self._path / (name + ".wav")) as stream, wave.open(stream, "wb") as writer:
++                writer.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
++                writer.writeframes(audio)
++
++    def append(self, processed: bytes, raw: Optional[bytes]) -> None:
++        """Save the same PCM bytes sent to Home Assistant, never idle microphone audio."""
++        with self._lock:
++            if not self._streams or self._metadata is None:
++                return
++            try:
++                for name, data in (("processed", processed), ("raw", raw if raw is not None else processed)):
++                    stream, writer = self._streams[name]
++                    writer.writeframes(data)
++                    stream.flush()
++                self._metadata["samples"] += len(processed) // 2
++                available = raw is not None
++                previous = self._metadata["raw_channel_available"]
++                self._metadata["raw_channel_available"] = available if previous is None else previous and available
++            except (OSError, ValueError, wave.Error):
++                self._failed()
++
++    def event(self, name: str, data: Dict[str, str]) -> None:
++        """Retain pipeline events and their late transcript, response and error fields."""
++        with self._lock:
++            if self._metadata is None:
++                return
++            try:
++                self._metadata["events"].append({"event": name, "at": self._now(), "data": dict(data)})
++                if data.get("conversation_id"):
++                    self._metadata["conversation_id"] = data["conversation_id"]
++                if name == "VOICE_ASSISTANT_STT_END":
++                    self._metadata["transcript"] = data.get("text", "")
++                elif name == "VOICE_ASSISTANT_TTS_START":
++                    self._metadata["response"] = data.get("text", "")
++                elif name == "VOICE_ASSISTANT_INTENT_END" and data.get("speech"):
++                    self._metadata["response"] = data["speech"]
++                elif name == "VOICE_ASSISTANT_ERROR":
++                    self._metadata["error"] = dict(data)
++                    self._metadata["status"] = "error"
++                elif name == "VOICE_ASSISTANT_RUN_END" and self._metadata["status"] != "error":
++                    self._metadata["status"] = "complete"
++                if name in ("VOICE_ASSISTANT_STT_VAD_END", "VOICE_ASSISTANT_STT_END", "VOICE_ASSISTANT_ERROR", "VOICE_ASSISTANT_RUN_END"):
++                    self._finish_audio(name)
++                self._write_metadata()
++            except (OSError, ValueError, wave.Error):
++                self._failed()
++
++    def close(self, reason: str) -> None:
++        """Keep a partial command when muted, stopped or disconnected."""
++        with self._lock:
++            if self._metadata is None:
++                return
++            try:
++                if self._metadata["status"] == "recording":
++                    self._metadata["status"] = "interrupted"
++                self._metadata["closed_at"] = self._now()
++                self._metadata["close_reason"] = reason
++                self._finish_audio(reason)
++                self._write_metadata()
++            except (OSError, ValueError, wave.Error):
++                self._failed()
++
++    def _finish_audio(self, reason: str) -> None:
++        if not self._streams:
++            return
++        for name, (stream, writer) in list(self._streams.items()):
++            try:
++                writer.close()
++            finally:
++                stream.close()
++                self._streams.pop(name)
++        if self._metadata is not None:
++            self._metadata["audio_ended_at"] = self._now()
++            self._metadata["audio_end_reason"] = reason
++            self._metadata["duration_seconds"] = self._metadata["samples"] / 16000
++            self._write_metadata()
++
++    def _write_metadata(self) -> None:
++        if self._path is None or self._metadata is None:
++            return
++        temporary = self._path / "metadata.json.new"
++        with self._private_file(temporary) as stream:
++            stream.write((json.dumps(self._metadata, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
++        os.replace(temporary, self._path / "metadata.json")
++
++    def _failed(self) -> None:
++        _LOGGER.exception("Cannot save command recording; voice assistance continues")
++        for stream, writer in self._streams.values():
++            with contextlib.suppress(OSError, ValueError, wave.Error):
++                writer.close()
++            with contextlib.suppress(OSError, ValueError):
++                stream.close()
++        self._streams = {}
++        self._metadata = None
++        self._path = None
++
++    @staticmethod
++    def _private_file(path: Path) -> BinaryIO:
++        descriptor = os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
++        return os.fdopen(descriptor, "wb")
++
++    @staticmethod
++    def _now() -> str:
++        return datetime.now(timezone.utc).isoformat()
 diff --git a/linux_voice_assistant/satellite.py b/linux_voice_assistant/satellite.py
-index a174216..6bf6dec 100644
+index a174216..b5b6307 100644
 --- a/linux_voice_assistant/satellite.py
 +++ b/linux_voice_assistant/satellite.py
 @@ -4,9 +4,12 @@ import asyncio
@@ -70,7 +274,15 @@ index a174216..6bf6dec 100644
  
  # pylint: disable=no-name-in-module
  from aioesphomeapi.api_pb2 import (  # type: ignore[attr-defined]
-@@ -74,6 +77,12 @@ from .wake_word.wake_word_reload import RECONNECT_DELAY_SECONDS, HandshakeAction
+@@ -49,6 +52,7 @@ from pymicro_wakeword import MicroWakeWord
+ from pyopen_wakeword import OpenWakeWord
+ 
+ from .api_server import APIServer
++from .command_recordings import CommandRecordings
+ from .entity import (
+     SENDSPIN_URI_PREFIX,
+     ButtonEventSensorEntity,
+@@ -74,6 +78,13 @@ from .wake_word.wake_word_reload import RECONNECT_DELAY_SECONDS, HandshakeAction
  
  _LOGGER = logging.getLogger(__name__)
  
@@ -79,43 +291,103 @@ index a174216..6bf6dec 100644
 +_PRE_ROLL_BLOCKS = 3  # before the detection, sent when speech carries straight on
 +_HOLD_BLOCKS = 4  # after the detection, to hear whether it does
 +_SPEECH_LEVEL = 0.35  # of the wake word's loudest block
++_PREWAKE_BLOCKS = 40  # up to the detection, kept with the command recording to show what woke it (2.56 s)
 +
  # Error code Home Assistant sends to the satellites that lost a wake word to another one
  # (homeassistant/components/assist_pipeline, DuplicateWakeUpDetectedError).
  _STOP_WORD_OWNER = "speech"
-@@ -356,6 +365,10 @@ class VoiceSatelliteProtocol(APIServer):
+@@ -356,6 +367,14 @@ class VoiceSatelliteProtocol(APIServer):
          # ---- Instance variables ----
  
          self._is_streaming_audio = False
++        self._audio_stream_lock = threading.RLock()
++        self._command_recordings = CommandRecordings.from_environment(state.name)
 +        # The last audio blocks heard while not streaming, see _start_after_wake_word
 +        self._recent_audio: Deque[Tuple[bytes, Optional[bytes]]] = deque(maxlen=_WAKE_WORD_BLOCKS + _HOLD_BLOCKS)
++        # What a wake word was heard in, saved only with the recording of a command, see CommandRecordings
++        self._prewake_audio: Deque[Tuple[bytes, Optional[bytes]]] = deque(maxlen=_PREWAKE_BLOCKS)
 +        # Blocks still to hear before streaming starts after a wake word, 0 when not waiting
 +        self._hold_blocks = 0
          self._tts_url: Optional[str] = None
          self._tts_played = False
          # HA gave this run to another satellite that heard the same wake word.
-@@ -831,7 +844,19 @@ class VoiceSatelliteProtocol(APIServer):
+@@ -591,7 +610,9 @@ class VoiceSatelliteProtocol(APIServer):
+         if self.state.muted:
+             # voice_assistant.stop behavior
+             _LOGGER.debug("Muting voice assistant (voice_assistant.stop)")
+-            self._is_streaming_audio = False
++            with self._audio_stream_lock:
++                self._is_streaming_audio = False
++                self._command_recordings.close("muted")
+             self.state.tts_player.stop()
+             # Stop any ongoing voice processing
+             self.state.stop_word.is_active = False  # type: ignore[attr-defined]
+@@ -608,6 +629,15 @@ class VoiceSatelliteProtocol(APIServer):
+ 
+     def handle_voice_event(self, event_type: VoiceAssistantEventType, data: Dict[str, str]) -> None:
+         _LOGGER.info("Voice event: type=%s, data=%s", event_type.name, data)
++        with self._audio_stream_lock:
++            if event_type in (
++                VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_END,
++                VoiceAssistantEventType.VOICE_ASSISTANT_STT_END,
++                VoiceAssistantEventType.VOICE_ASSISTANT_ERROR,
++                VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END,
++            ):
++                self._is_streaming_audio = False
++            self._command_recordings.event(event_type.name, data)
+ 
+         if event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START:
+             self._tts_url = data.get("url")
+@@ -831,14 +861,30 @@ class VoiceSatelliteProtocol(APIServer):
  
      # handle_audio — both channels in ONE message
      def handle_audio(self, audio_chunk: bytes, audio_chunk_2: Optional[bytes] = None) -> None:
 -        if not self._is_streaming_audio or self.state.muted:
-+        if self.state.muted:
-+            self._recent_audio.clear()
-+            self._cancel_hold()
-+            return
-+        if not self._is_streaming_audio:
-+            self._recent_audio.append((audio_chunk, audio_chunk_2))
-+            if self._hold_blocks > 0:
-+                if not self._pipeline_active:
-+                    self._cancel_hold()
-+                    return
-+                self._hold_blocks -= 1
-+                if self._hold_blocks == 0:
-+                    self._start_after_wake_word()
-             return
-         use_data2 = _HAS_AUDIO_DATA2 and audio_chunk_2 is not None
-         _LOGGER.debug("Sending audio with %d channel(s)", 2 if use_data2 else 1)
-@@ -874,9 +899,8 @@ class VoiceSatelliteProtocol(APIServer):
+-            return
+-        use_data2 = _HAS_AUDIO_DATA2 and audio_chunk_2 is not None
+-        _LOGGER.debug("Sending audio with %d channel(s)", 2 if use_data2 else 1)
+-        if use_data2:
+-            self.send_messages([VoiceAssistantAudio(data=audio_chunk, data2=audio_chunk_2)])
+-        else:
+-            self.send_messages([VoiceAssistantAudio(data=audio_chunk)])
++        with self._audio_stream_lock:
++            if self.state.muted:
++                self._recent_audio.clear()
++                self._prewake_audio.clear()
++                self._cancel_hold()
++                return
++            if not self._is_streaming_audio:
++                self._recent_audio.append((audio_chunk, audio_chunk_2))
++                self._prewake_audio.append((audio_chunk, audio_chunk_2))
++                if self._hold_blocks > 0:
++                    if not self._pipeline_active:
++                        self._cancel_hold()
++                        return
++                    self._hold_blocks -= 1
++                    if self._hold_blocks == 0:
++                        self._start_after_wake_word()
++                return
++            use_data2 = _HAS_AUDIO_DATA2 and audio_chunk_2 is not None
++            _LOGGER.debug("Sending audio with %d channel(s)", 2 if use_data2 else 1)
++            self._command_recordings.append(audio_chunk, audio_chunk_2)
++            if use_data2:
++                self.send_messages([VoiceAssistantAudio(data=audio_chunk, data2=audio_chunk_2)])
++            else:
++                self.send_messages([VoiceAssistantAudio(data=audio_chunk)])
+ 
+     # ------------------------------------------------------------------
+     # Wake word / stop
+@@ -868,15 +914,18 @@ class VoiceSatelliteProtocol(APIServer):
+         wake_word_phrase = name_for_wake_word_id(detection.wake_word_id, self.state.available_wake_words) if detection is not None else wake_word.wake_word  # type: ignore[union-attr]
+         _LOGGER.debug("Detected wake word: %s", wake_word_phrase)
+         self._wake_word_phrase = wake_word_phrase
++        if detection is not None:
++            _LOGGER.info("Wake word '%s' accepted with score %.3f", detection.wake_word_id, detection.score or 0.0)
++        with self._audio_stream_lock:
++            self._command_recordings.wake(detection, list(self._prewake_audio))
+ 
+         self._pipeline_active = True
+         self._emit(LVAEvent.WAKE_WORD_DETECTED, self._detection_event_data(detection))
          self.duck()
          self.state.timer_alarm.stop_ringing(report_idle=False)
          if self.state.listen_during_wake_sound:
@@ -126,7 +398,7 @@ index a174216..6bf6dec 100644
          else:
              self.state.tts_player.play(
                  self.state.wakeup_sound,
-@@ -893,6 +917,33 @@ class VoiceSatelliteProtocol(APIServer):
+@@ -893,18 +942,49 @@ class VoiceSatelliteProtocol(APIServer):
              return None
          return {"wake_word_id": detection.wake_word_id, "slot": detection.slot, "score": detection.score}
  
@@ -160,7 +432,65 @@ index a174216..6bf6dec 100644
      def _start_audio_streaming(self, wake_word_phrase: str) -> None:
          """Start streaming audio during wake sound detection."""
          _LOGGER.debug("Sending VoiceAssistantRequest to Home Assistant with wake_word_phrase '%s'", wake_word_phrase)
-@@ -1355,6 +1406,15 @@ class VoiceSatelliteProtocol(APIServer):
+-        self.send_messages([_pipeline_start_request(wake_word_phrase)])
+-        self._is_streaming_audio = True
++        self._begin_command_audio(wake_word_phrase, "wake_word")
+         self._emit(LVAEvent.LISTENING)
+ 
++    def _begin_command_audio(self, wake_word_phrase: str, trigger: str) -> None:
++        with self._audio_stream_lock:
++            self._command_recordings.start(wake_word_phrase, trigger)
++            self.send_messages([_pipeline_start_request(wake_word_phrase)])
++            self._is_streaming_audio = True
++
+     def _on_wakeup_sound_finished(self, wake_word_phrase: str) -> None:
+         """Callback invoked when the wakeup chime finishes; begin STT streaming."""
+         _LOGGER.debug("Wakeup sound finished, sending VoiceAssistantRequest to Home Assistant with wake_word_phrase '%s'", wake_word_phrase)
+-        self.send_messages([_pipeline_start_request(wake_word_phrase)])
+-        self._is_streaming_audio = True
++        self._begin_command_audio(wake_word_phrase, "wake_word")
+         self._emit(LVAEvent.LISTENING)
+ 
+     def start_listening(self) -> None:
+@@ -940,12 +1020,14 @@ class VoiceSatelliteProtocol(APIServer):
+     def _on_start_listening_sound_finished(self) -> None:
+         """Callback invoked when the start-listening chime finishes; begin STT streaming."""
+         _LOGGER.debug("Start-listening sound finished, sending VoiceAssistantRequest to Home Assistant with an empty wake_word_phrase")
+-        self.send_messages([_pipeline_start_request("")])
+-        self._is_streaming_audio = True
++        self._begin_command_audio("", "button")
+         self._emit(LVAEvent.LISTENING)
+ 
+     def stop_listening(self) -> None:
+         """End the active pipeline: cut off a spoken reply or announcement and finish as if it had ended. Ringing timers are not touched."""
++        with self._audio_stream_lock:
++            self._is_streaming_audio = False
++            self._command_recordings.close("stopped")
+         self._pipeline_active = False
+         self.state.stop_word_requests.release(_STOP_WORD_OWNER)
+         # tts_player.stop() invokes the done_callback (_tts_finished),
+@@ -1038,8 +1120,7 @@ class VoiceSatelliteProtocol(APIServer):
+     def _send_continued_conversation_request(self) -> None:
+         """Ask Home Assistant to listen for the answer to a follow-up question."""
+         _LOGGER.debug("Sending VoiceAssistantRequest to Home Assistant with wake_word_phrase '%s' (continued conversation)", self._wake_word_phrase)
+-        self.send_messages([_pipeline_start_request(self._wake_word_phrase)])
+-        self._is_streaming_audio = True
++        self._begin_command_audio(self._wake_word_phrase, "follow_up")
+         _LOGGER.debug("Continued conversation started")
+ 
+     def _pipeline_ended_sound_finished(self) -> None:
+@@ -1085,6 +1166,10 @@ class VoiceSatelliteProtocol(APIServer):
+     def connection_lost(self, exc: Optional[Exception]) -> None:
+         super().connection_lost(exc)
+ 
++        with self._audio_stream_lock:
++            self._is_streaming_audio = False
++            self._command_recordings.close("disconnected")
++
+         self._disconnect_event.set()
+         if self._time_requests is not None:
+             self._time_requests.cancel()
+@@ -1355,6 +1440,15 @@ class VoiceSatelliteProtocol(APIServer):
              connection.close_connection()
  
  
@@ -243,6 +573,167 @@ index 4d720ed..2f4bc5b 100644
  def process_wake_words(
      state: "ServerState",
      wake_words: List[ActiveWakeWord],
+diff --git a/tests/unit/test_satellite_command_recordings.py b/tests/unit/test_satellite_command_recordings.py
+new file mode 100644
+index 0000000..97ee89f
+--- /dev/null
++++ b/tests/unit/test_satellite_command_recordings.py
+@@ -0,0 +1,155 @@
++"""The command archive follows the actual satellite audio boundary, including pre-roll."""
++
++import json
++import wave
++from unittest.mock import MagicMock
++
++import numpy as np
++import pytest
++from aioesphomeapi.api_pb2 import VoiceAssistantAudio  # type: ignore[attr-defined]  # pylint: disable=no-name-in-module
++from aioesphomeapi.model import VoiceAssistantEventType
++
++from linux_voice_assistant.models import DetectionResult
++from tests.unit.conftest import make_satellite
++
++
++def samples(number, level=3000):
++    block = np.full(1024, level, dtype=np.int16)
++    block[0] = number
++    return block.tobytes()
++
++
++def recorded(path):
++    with wave.open(str(path), "rb") as source:
++        return source.readframes(source.getnframes())
++
++
++@pytest.fixture(name="recording_satellite")
++def recording_satellite_fixture(tmp_path, monkeypatch):
++    monkeypatch.setenv("LVA_COMMAND_RECORDINGS_DIR", str(tmp_path / "recordings"))
++    satellite = make_satellite(tmp_path, {"listen_during_wake_sound": True})
++    satellite.send_messages = MagicMock()
++    return satellite, tmp_path / "recordings"
++
++
++def test_idle_audio_does_not_create_command_recordings(recording_satellite):
++    satellite, directory = recording_satellite
++    for number in range(20):
++        satellite.handle_audio(samples(number), samples(number + 100))
++    assert not directory.exists()
++
++
++def test_archive_matches_sent_preroll_and_both_live_channels(recording_satellite):
++    satellite, directory = recording_satellite
++    for number in range(10):
++        satellite.handle_audio(samples(number), samples(number + 100))
++    satellite.wakeup(MagicMock(wake_word="Alexa"))
++    for number in range(10, 17):
++        satellite.handle_audio(samples(number), samples(number + 100))
++    sent = [message for call in satellite.send_messages.call_args_list for message in call.args[0] if isinstance(message, VoiceAssistantAudio)]
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_END, {})
++    satellite.handle_audio(samples(200), samples(201))
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_END, {"text": "Show my calendar"})
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
++    command = next(directory.iterdir())
++    assert len(sent) == 10
++    assert recorded(command / "processed.wav") == b"".join(message.data for message in sent)
++    assert recorded(command / "raw.wav") == b"".join(message.data2 for message in sent)
++    assert json.loads((command / "metadata.json").read_text())["transcript"] == "Show my calendar"
++
++
++@pytest.mark.parametrize(
++    "start,trigger",
++    [("_on_wakeup_sound_finished", "wake_word"), ("_on_start_listening_sound_finished", "button"), ("_send_continued_conversation_request", "follow_up")],
++)
++def test_every_stream_start_archives_a_command(recording_satellite, start, trigger):
++    satellite, directory = recording_satellite
++    satellite._wake_word_phrase = "Alexa"
++    if start == "_on_wakeup_sound_finished":
++        getattr(satellite, start)("Alexa")
++    else:
++        getattr(satellite, start)()
++    satellite.handle_audio(samples(1), samples(2))
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_END, {"text": "Hello"})
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
++    metadata = json.loads((next(directory.iterdir()) / "metadata.json").read_text())
++    assert metadata["trigger"] == trigger
++
++
++def test_followup_has_separate_audio_and_result(recording_satellite):
++    satellite, directory = recording_satellite
++    satellite._start_audio_streaming("Alexa")
++    satellite.handle_audio(samples(1), samples(2))
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_END, {"text": "First"})
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
++    satellite._send_continued_conversation_request()
++    satellite.handle_audio(samples(3), samples(4))
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_END, {"text": "Second"})
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
++    commands = list(directory.iterdir())
++    assert len(commands) == 2
++    assert {json.loads((path / "metadata.json").read_text())["transcript"] for path in commands} == {"First", "Second"}
++
++
++@pytest.mark.parametrize("ending", ["mute", "stop", "disconnect"])
++def test_partial_command_is_preserved_when_interrupted(recording_satellite, ending):
++    satellite, directory = recording_satellite
++    satellite._start_audio_streaming("Alexa")
++    satellite.handle_audio(samples(1), samples(2))
++    if ending == "mute":
++        satellite._set_muted(True)
++    elif ending == "stop":
++        satellite.stop_listening()
++    else:
++        satellite.connection_lost(None)
++    command = next(directory.iterdir())
++    assert recorded(command / "processed.wav") == samples(1)
++    assert json.loads((command / "metadata.json").read_text())["status"] == "interrupted"
++
++
++DETECTION = DetectionResult("alexa", 0, np.float64(0.973))
++
++
++def test_a_wake_keeps_its_score_and_the_audio_that_caused_it(recording_satellite, caplog):
++    satellite, directory = recording_satellite
++    for number in range(60):
++        satellite.handle_audio(samples(number), samples(number + 100))
++    with caplog.at_level("INFO"):
++        satellite.wakeup(MagicMock(wake_word="Alexa"), DETECTION)
++    for number in range(60, 70):
++        satellite.handle_audio(samples(number), samples(number + 100))
++    command = next(directory.iterdir())
++    assert "alexa" in caplog.text and "0.973" in caplog.text
++    # 40 blocks of 64 ms, ending with the block that woke it
++    assert recorded(command / "prewake.wav") == b"".join(samples(n) for n in range(20, 60))
++    assert recorded(command / "prewake-raw.wav") == b"".join(samples(n + 100) for n in range(20, 60))
++    metadata = json.loads((command / "metadata.json").read_text())
++    assert (metadata["wake_word_id"], metadata["wake_word_score"]) == ("alexa", 0.973)
++
++
++def test_a_follow_up_has_no_wake_audio(recording_satellite):
++    satellite, directory = recording_satellite
++    for number in range(20):
++        satellite.handle_audio(samples(number), samples(number + 100))
++    satellite.wakeup(MagicMock(wake_word="Alexa"), DETECTION)
++    for number in range(20, 25):
++        satellite.handle_audio(samples(number), samples(number + 100))
++    first = next(directory.iterdir())
++    satellite.handle_voice_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_END, {"text": "First"})
++    satellite._send_continued_conversation_request()
++    second = next(path for path in directory.iterdir() if path != first)
++    assert not (second / "prewake.wav").exists()
++    assert "wake_word_score" not in json.loads((second / "metadata.json").read_text())
++
++
++def test_a_wake_is_logged_but_not_saved_without_a_directory(tmp_path, monkeypatch, caplog):
++    monkeypatch.delenv("LVA_COMMAND_RECORDINGS_DIR", raising=False)
++    satellite = make_satellite(tmp_path, {"listen_during_wake_sound": True})
++    satellite.send_messages = MagicMock()
++    before = set(tmp_path.rglob("*.wav"))
++    with caplog.at_level("INFO"):
++        satellite.wakeup(MagicMock(wake_word="Alexa"), DETECTION)
++    for number in range(5):
++        satellite.handle_audio(samples(number), samples(number))
++    assert "0.973" in caplog.text
++    assert set(tmp_path.rglob("*.wav")) == before
 diff --git a/tests/unit/test_satellite_pre_roll.py b/tests/unit/test_satellite_pre_roll.py
 new file mode 100644
 index 0000000..cf5f266

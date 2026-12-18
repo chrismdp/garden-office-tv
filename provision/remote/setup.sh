@@ -267,6 +267,7 @@ install_file "$files/systemd/factory-floor-spotify.service" /etc/systemd/system/
 # waits a quarter of a second after the wake word: if speech carries straight on, it also sends
 # the 0.2 seconds from before, so a question said in the same breath keeps its first word. It
 # also keeps openWakeWord running through a conversation, as starting it afresh woke it on noise.
+# And it logs each wake's score and, when LVA_COMMAND_RECORDINGS_DIR is set, saves each command.
 # A service started just now is still restarted after the microphone rule, since it picks its
 # source at start.
 voice_restart=0
