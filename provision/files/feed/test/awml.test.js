@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fetchAwml } from "../lib/awml.js";
-import { flowFigures } from "../lib/factory.js";
 
 const NOW = new Date("2026-12-05T12:00:00Z");
 const H = 60 * 60_000;
@@ -31,12 +30,12 @@ function fakeGithub({ closed = [], merged = [], runs = {}, jobs = {}, fail = nul
   return { fetchImpl, asked };
 }
 
-test("fetchAwml: both AWML repositories' merges and lead time over 7 days, and their jobs running and queued", async () => {
+test("fetchAwml: both AWML repositories' merges and lead time over 24 hours and 7 days, and their jobs running and queued", async () => {
   const gh = fakeGithub({
     closed: [
-      { created_at: at(6), closed_at: at(2) }, // 4 h
-      { created_at: at(30), closed_at: at(20) }, // 10 h
-      { created_at: at(100), closed_at: at(50) }, // 50 h
+      { created_at: at(6), closed_at: at(2) }, // today, 4 h
+      { created_at: at(30), closed_at: at(20) }, // today, 10 h
+      { created_at: at(100), closed_at: at(50) }, // the week only, 50 h
       { created_at: at(300), closed_at: at(200) }, // too old
     ],
     merged: [{ pull_request: { merged_at: at(1) } }, { pull_request: { merged_at: at(30) } }, { closed_at: at(60), pull_request: {} }, { pull_request: { merged_at: at(200) } }],
@@ -51,8 +50,8 @@ test("fetchAwml: both AWML repositories' merges and lead time over 7 days, and t
     },
   });
   const a = await fetchAwml("http://github.test", "t0ken", gh.fetchImpl, NOW);
-  const { week } = flowFigures(a.recent, null);
-  assert.deepEqual([week.leadTimeMs, week.merged], [10 * H, 3]);
+  assert.deepEqual(a.today, { leadTimeMs: 7 * H, merged: 1 });
+  assert.deepEqual(a.week, { leadTimeMs: 10 * H, merged: 3 });
   assert.deepEqual([a.running, a.queued, a.oldestMs], [2, 2, 0.2 * H], "the same run id in each repository is two runs");
 });
 

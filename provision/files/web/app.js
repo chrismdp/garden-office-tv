@@ -179,12 +179,11 @@ function renderFactory(f) {
 }
 
 // --- The factories' table: one row per factory, named, its figures in columns ------------
-// Two lines a factory: "See It Done   147   705   2380   7/10 +1", the pull requests merged in the
-// last 7 days, the last 30 days and all time, and the jobs running on its runners (out of
-// machine.dev's limit for See It Done) and any queued, "+1"; under it "Lead time   9 h   11 h
-// 14 h", each window's median. The week's merges are red when fewer a day than the month's; its
-// lead time green when shorter than the month's, red when longer; the queue red once a job has
-// waited 10 minutes. A faint dash for nothing read.
+// "See It Done   3 / 21   6 h / 9 h   7/10 +1": the pull requests merged in the last 24 hours and
+// the 7 days' daily average; the lead time over the 24 hours and the 7 days; the jobs running on
+// its runners (out of machine.dev's limit for See It Done) and any queued, "+1". Today's merges are
+// red when fewer than the 7 days' average; today's lead time green when shorter than the 7 days',
+// red when longer; the queue red once a job has waited 10 minutes. A faint dash for nothing read.
 // A row is grey with stale or sample figures. Under it, the feed's warning line, empty when no
 // stage is piling up.
 function renderFlow(f) {
@@ -199,10 +198,10 @@ function renderFlow(f) {
     const of = r.running != null && r.limit != null ? `<span class="of">/${r.limit}</span>` : "";
     const queued = r.queued > 0 ? ` <span class="${r.late && !dim ? "late" : "queued"}">+${r.queued}</span>` : "";
     const href = r.href ? ` data-href="${esc(r.href)}"` : "";
-    const cell = (w, merged = "", lead = "") => `<td>${fig(w?.merged, merged)}<div class="lead">${fig(w?.lead, lead)}</div></td>`;
-    return `<tr class="${dim ? "dim" : ""}"${href}><th><span class="name">${esc(r.name)}</span><div class="lead"><span>Lead time</span></div></th>` +
-      cell(r.week, behind, trend) + cell(r.month) + cell(r.allTime) +
-      `<td>${fig(r.running)}${of}${queued}<div class="lead">&nbsp;</div></td></tr>`;
+    return `<tr class="${dim ? "dim" : ""}"${href}><th>${esc(r.name)}</th>` +
+      `<td>${fig(r.merged, behind)}<span class="avg"> / ${fig(r.perDay)}</span></td>` +
+      `<td>${fig(r.lead, trend)}<span class="avg"> / ${fig(r.leadWeek)}</span></td>` +
+      `<td>${fig(r.running)}${of}${queued}</td></tr>`;
   }).join("");
   const body = el.querySelector("tbody");
   if (body.dataset.html !== rows) { body.dataset.html = rows; body.innerHTML = rows; }

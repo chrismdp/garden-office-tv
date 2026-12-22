@@ -1,22 +1,30 @@
 // The AWML factories (chrismdp/awml and chrismdp/awml-registry), read straight from GitHub every
 // 2 minutes, so the screen can set them beside See It Done's: the pull requests merged and the
-// lead time over the last 7 days (what is older comes from fetchHistory, once a day), and the jobs running and queued on their
+// lead time over the last 24 hours and the last 7 days, and the jobs running and queued on their
 // runners (GitHub's own). Read-only, with the same token as See It Done's factory, which must also
 // see these two repositories. Unlike See It Done's flow, the factory's own workflow changes are
 // counted: in these repositories the workflows are the product.
-import { getJson, flowWindow, flowRead, mergedAt } from "./factory.js";
+import { getJson, flowWindows } from "./factory.js";
 
 export const AWML_REPOS = ["chrismdp/awml", "chrismdp/awml-registry"];
 const PER_PAGE = 100;
 const MOST = 1000; // GitHub's search gives no more than this
 const MOST_RUNS = 20;
 
-// {recent}, the last 7 days as fetchFlow's; and {running, queued, oldestMs}, the
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+const mergedAt = (p) => Date.parse(p?.pull_request?.merged_at ?? p?.closed_at);
+
+// {today, week}, each {leadTimeMs, merged}, as fetchFlow's; and {running, queued, oldestMs}, the
 // jobs running and waiting across both repositories and the oldest wait.
 export async function fetchAwml(baseUrl, token, fetchImpl = fetch, now = new Date(), repos = AWML_REPOS) {
   const base = baseUrl.replace(/\/+$/, "");
   const t = now.getTime();
-  const w = flowWindow(now);
+  const w = flowWindows(now);
   const where = repos.map((r) => `repo:${r}`).join(" ");
   const searchAll = async (query) => {
     const items = [];
@@ -37,8 +45,12 @@ export async function fetchAwml(baseUrl, token, fetchImpl = fetch, now = new Dat
     searchAll(`is:pr is:merged merged:>=${w.since}`),
     ...repos.flatMap((repo) => [runs(repo, "queued"), runs(repo, "in_progress")]),
   ]);
-  const inWeek = (at) => at >= w.week && at <= t;
-  const recent = flowRead(t, w.week, merged.filter((p) => inWeek(mergedAt(p))), closed.filter((i) => inWeek(Date.parse(i?.closed_at))));
+  const within = (from, at) => Number.isFinite(at) && at >= from && at <= t;
+  const leadTimes = closed.map((i) => ({ at: Date.parse(i?.closed_at), took: Date.parse(i?.closed_at) - Date.parse(i?.created_at) }));
+  const windowFrom = (from) => ({
+    leadTimeMs: median(leadTimes.filter((x) => within(from, x.at) && Number.isFinite(x.took)).map((x) => x.took)),
+    merged: merged.filter((p) => within(from, mergedAt(p))).length,
+  });
 
   const unique = [...new Map(active.flat().map((r) => [`${r.repo}#${r.id}`, r])).values()].slice(0, MOST_RUNS);
   const jobs = (await Promise.all(unique.map(async (r) => {
@@ -57,5 +69,5 @@ export async function fetchAwml(baseUrl, token, fetchImpl = fetch, now = new Dat
       if (Number.isFinite(waited) && (oldestMs == null || waited > oldestMs)) oldestMs = waited;
     }
   }
-  return { recent, running, queued, oldestMs };
+  return { today: windowFrom(w.today), week: windowFrom(w.week), running, queued, oldestMs };
 }

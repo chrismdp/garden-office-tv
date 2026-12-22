@@ -69,20 +69,12 @@ export function factoryFixture() {
 }
 export function flowFixture() {
   const H = 60 * 60_000;
-  return {
-    week: { leadTimeMs: 5 * H, merged: 17, days: 7 },
-    month: { leadTimeMs: 31 * H, merged: 64, days: 30 },
-    allTime: { leadTimeMs: 23 * H, merged: 412, days: 200 },
-  };
+  return { today: { leadTimeMs: 5 * H, merged: 3 }, week: { leadTimeMs: 31 * H, merged: 17 } };
 }
 export function awmlFixture() {
   const H = 60 * 60_000;
-  return {
-    flow: {
-      week: { leadTimeMs: 2 * H, merged: 9, days: 7 },
-      month: { leadTimeMs: 7 * H, merged: 31, days: 30 },
-      allTime: { leadTimeMs: 6 * H, merged: 58, days: 90 },
-    },
-    running: 2, queued: 0, oldestMs: null,
-  };
+  return { today: { leadTimeMs: 2 * H, merged: 1 }, week: { leadTimeMs: 7 * H, merged: 9 }, running: 2, queued: 0, oldestMs: null };
+}
+export function yearFixture() {
+  return { leadTimeMs: 23 * 60 * 60_000, merged: 1460, days: 365 };
 }

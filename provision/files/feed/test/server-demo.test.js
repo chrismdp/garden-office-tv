@@ -101,10 +101,14 @@ test("demo mode shows only made-up data and stock photos, refuses the live pictu
       { id: "decision-d-d1", rank: RANK.decisions, text: "AWML needs your answer on #58: Keep the old step names?", why: "AWML: build", urgent: false },
       { id: "needs-214", rank: RANK.needs, text: "See It Done #214 needs you", why: "Add a dark mode to the settings page", urgent: false },
     ], "busy machines, a made-up decision and a made-up ask");
-    assert.deepEqual(demo.factory.factories.map((r) => [r.name, r.week, r.month, r.allTime, r.behind, r.trend]), [
-      ["See It Done", { merged: 147, lead: "9 h" }, { merged: 705, lead: "11 h" }, { merged: 2380, lead: "14 h" }, true, "faster"],
-      ["AWML", { merged: 34, lead: "6 h" }, { merged: 96, lead: "5 h" }, { merged: 312, lead: "5 h" }, false, "slower"],
-    ], "the table in both its colours");
+    assert.deepEqual(demo.factory.flow, {
+      stale: false, ready: true,
+      today: { leadTime: "6 h", merged: 3 },
+      week: { leadTime: "9 h", merged: 147, mergedPerDay: 21 },
+      year: { leadTime: "11 h", mergedPerDay: 18 },
+      trend: "faster",
+      mergedBehind: true,
+    }, "the line in both its colours");
     assert.deepEqual(Object.keys(demo.factory).sort(), ["buildsFixes", "factories", "flow", "held", "limits", "oldestPullMs", "openIssues", "ready", "runners", "source", "stale", "sweepAt", "sweepLate", "warning"], "nothing the screen no longer shows");
     for (const period of ["today", "week", "month"]) assert.equal(demo.goals[period].length, 3, `three goals ${period}`);
     assert.equal(demo.screen.call, false);
