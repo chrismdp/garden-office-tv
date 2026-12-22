@@ -33,8 +33,9 @@ const H = 60 * M;
 const NONE_OVER = Object.fromEntries(FIGURES.map((k) => [k, false]));
 const T0 = Date.parse("2026-12-01T10:00:00Z");
 const flowAsks = (gh) => gh.requests.filter((r) => r.params.q?.includes("is:closed") && !r.params.q.includes("..") && !r.params.q.includes("awml") && r.params.page === "1").length;
-// The year's reads, counted by its first chunk of merges (the 365 days start on 1 or 2 December 2025).
-const yearAsks = (gh) => gh.requests.filter((r) => /is:merged merged:2025-12-0[12]\.\./.test(r.params.q ?? "") && r.params.page === "1").length;
+// The history's reads, counted by its first chunk of merges (the fake's repository dates from 1 May 2026).
+const historyAsks = (gh) => gh.requests.filter((r) => /is:merged merged:2026-05-01\.\./.test(r.params.q ?? "") && r.params.page === "1").length;
+const seeItDone = async (feed) => (await state(feed.port)).factory.factories[0];
 const github = (gh, extra = {}) => ({ GITHUB_TOKEN: "gh-token", GITHUB_API_URL: gh.url, GITHUB_PAUSE_MS: "0", ...extra });
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "factory-flow-"));
 // 24 hourly samples ending an hour before T0, every figure from `values`.
@@ -51,14 +52,14 @@ test("with a GitHub token the feed shows what needs Chris, Stuck, the queues, th
     factoryFiles: { ".github/factory/sweep.sh": "set -e\nMAX_STARTS=${MAX_STARTS:-6}\n", ".github/factory/factory.awml.yaml": 'label: "At most 6 builds or fixes at once: machine.dev runs 10 jobs"' },
     stuckTitle: "Goals migration fails on the live database",
     pulls: [pull("build/233-goals"), pull("build/240-queues"), pull("tidy-readme")],
-    closed: [closedIssue("2026-12-01T09:00:00Z", 5), closedIssue("2026-11-28T09:00:00Z", 55)],
-    merged: [mergedPull("2026-12-01T08:00:00Z"), mergedPull("2026-11-30T08:00:00Z"), mergedPull("2026-11-29T08:00:00Z")],
+    closed: [closedIssue("2026-12-01T09:00:00Z", 5), closedIssue("2026-11-28T09:00:00Z", 55), closedIssue("2026-11-10T09:00:00Z", 75), closedIssue("2026-09-10T09:00:00Z", 100)],
+    merged: [mergedPull("2026-12-01T08:00:00Z"), mergedPull("2026-11-30T08:00:00Z"), mergedPull("2026-11-29T08:00:00Z"), mergedPull("2026-11-10T08:00:00Z"), mergedPull("2026-09-10T08:00:00Z")],
   });
   const logs = [];
   const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => T0 });
   await feed.flowRead();
   try {
-    await feed.yearRead();
+    await feed.historyRead();
     const s = await state(feed.port);
     assert.deepEqual(s.factory, {
       source: "live", stale: false, ready: true,
@@ -69,17 +70,10 @@ test("with a GitHub token the feed shows what needs Chris, Stuck, the queues, th
       runners: { machine: { running: 0, queued: 0, oldestMs: null }, mac: { running: 0, queued: 0, oldestMs: null }, vps: { running: 0, queued: 0, oldestMs: null } },
       over: NONE_OVER,
       warning: "",
-      flow: {
-        stale: false, ready: true,
-        today: { leadTime: "5 h", merged: 1 },
-        week: { leadTime: "30 h", merged: 3, mergedPerDay: 0 },
-        year: { leadTime: "30 h", mergedPerDay: 1 }, // 3 merges in the 2.1 days since the first
-        trend: "faster",
-        mergedBehind: false,
-      },
+      flow: { stale: false, ready: true },
       factories: [
-        { name: "See It Done", stale: false, merged: 1, perDay: 0, behind: false, lead: "5 h", leadWeek: "30 h", trend: "faster", running: 0, limit: 10, queued: 0, late: false },
-        { name: "AWML", stale: false, merged: null, perDay: null, behind: false, lead: null, leadWeek: null, trend: null, running: null, limit: null, queued: 0, late: false }, // this fake has no AWML
+        { name: "See It Done", stale: false, week: { merged: 3, lead: "30 h" }, month: { merged: 4, lead: "2.3 d" }, allTime: { merged: 5, lead: "2.7 d" }, behind: false, trend: "faster", running: 0, limit: 10, queued: 0, late: false },
+        { name: "AWML", stale: false, week: { merged: null, lead: null }, month: { merged: null, lead: null }, allTime: { merged: null, lead: null }, behind: false, trend: null, running: null, limit: null, queued: 0, late: false }, // this fake has no AWML
       ],
     });
     assert.deepEqual(s.exceptions, [
@@ -112,53 +106,53 @@ test("the flow table is read every 15 minutes, not every minute", async () => {
   }
 });
 
-test("the year is read once a day, at the start and 24 hours on", async () => {
+test("the history is read once a day, at the start and 24 hours on", async () => {
   const gh = await startFakeGithub({ counts: LIVE_COUNTS, merged: [mergedPull("2026-12-01T08:00:00Z")] });
   let t = T0;
   const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: () => {}, now: () => t });
   await feed.flowRead();
   try {
-    await feed.yearRead();
-    assert.equal(yearAsks(gh), 1, "asked once at the start");
-    for (const at of [15 * M, 6 * H, 23 * H + 59 * M]) { t = T0 + at; await feed.poll(); await feed.flowRead(); await feed.yearRead(); }
-    assert.equal(yearAsks(gh), 1, "not again within the day");
+    await feed.historyRead();
+    assert.equal(historyAsks(gh), 1, "asked once at the start");
+    for (const at of [15 * M, 6 * H, 23 * H + 59 * M]) { t = T0 + at; await feed.poll(); await feed.flowRead(); await feed.historyRead(); }
+    assert.equal(historyAsks(gh), 1, "not again within the day");
     t = T0 + 24 * H;
     await feed.poll(); await feed.flowRead();
-    await feed.yearRead();
-    assert.equal(yearAsks(gh), 2, "again a day on");
+    await feed.historyRead();
+    assert.equal(historyAsks(gh), 2, "again a day on");
   } finally {
     await feed.close();
     await gh.close();
   }
 });
 
-test("a failed year read keeps the last year's figures, is logged once, and is tried again an hour later", async () => {
+test("a failed history read keeps the last month and all-time figures, is logged once, and is tried again an hour later", async () => {
   const gh = await startFakeGithub({ counts: LIVE_COUNTS, closed: [closedIssue("2026-11-20T09:00:00Z", 20)], merged: [mergedPull("2026-11-20T08:00:00Z")] });
   let t = T0;
   const logs = [];
   const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => t });
   await feed.flowRead();
   try {
-    await feed.yearRead();
-    const good = (await state(feed.port)).factory.flow.year;
-    assert.deepEqual(good, { leadTime: "20 h", mergedPerDay: 0 });
+    await feed.historyRead();
+    const good = (await state(feed.port)).factory.factories[0];
+    assert.deepEqual([good.month, good.allTime], [{ merged: 1, lead: "20 h" }, { merged: 1, lead: "20 h" }]);
     gh.failListsWith = 502;
     t = T0 + 24 * H;
     await feed.poll(); await feed.flowRead();
-    await feed.yearRead();
+    await feed.historyRead();
     t = T0 + 24 * H + 30 * M;
     await feed.poll(); await feed.flowRead();
-    await feed.yearRead();
-    assert.deepEqual((await state(feed.port)).factory.flow.year, good, "the last good year stays up");
-    assert.equal(yearAsks(gh), 2, "not tried again within the hour");
-    assert.equal(logs.filter((l) => l.startsWith("github year:")).length, 1, "the failure is logged once");
+    await feed.historyRead();
+    assert.deepEqual((await seeItDone(feed)).allTime, good.allTime, "the last good history stays up");
+    assert.equal(historyAsks(gh), 2, "not tried again within the hour");
+    assert.equal(logs.filter((l) => l.startsWith("github history:")).length, 1, "the failure is logged once");
     gh.failListsWith = null;
     gh.closed = [closedIssue("2026-11-20T09:00:00Z", 40)];
     t = T0 + 25 * H;
     await feed.poll(); await feed.flowRead();
-    await feed.yearRead();
-    assert.equal(yearAsks(gh), 3, "tried again an hour on");
-    assert.equal((await state(feed.port)).factory.flow.year.leadTime, "40 h");
+    await feed.historyRead();
+    assert.equal(historyAsks(gh), 3, "tried again an hour on");
+    assert.equal((await seeItDone(feed)).allTime.lead, "40 h");
   } finally {
     await feed.close();
     await gh.close();
@@ -231,8 +225,8 @@ test("a failed flow read keeps the last flow figures, is logged once, and goes s
   const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => t });
   await feed.flowRead();
   try {
-    const good = (await state(feed.port)).factory.flow;
-    assert.equal(good.today.leadTime, "5 h");
+    const good = await seeItDone(feed);
+    assert.equal(good.week.lead, "5 h");
     // The flow's searches fail; the queues' keep working.
     gh.failListsWith = 502;
     t = T0 + 15 * M;
@@ -240,7 +234,7 @@ test("a failed flow read keeps the last flow figures, is logged once, and goes s
     t = T0 + 30 * M;
     await feed.poll(); await feed.flowRead();
     let s = await state(feed.port);
-    assert.deepEqual(s.factory.flow, good, "the last good flow stays up, not yet stale");
+    assert.deepEqual(s.factory.factories[0].week, good.week, "the last good flow stays up, not yet stale");
     assert.equal(s.factory.stale, false);
     const failures = logs.filter((l) => l.startsWith("github flow:"));
     assert.equal(failures.length, 1, "the failure is logged once");
@@ -248,14 +242,14 @@ test("a failed flow read keeps the last flow figures, is logged once, and goes s
     await feed.poll(); await feed.flowRead();
     s = await state(feed.port);
     assert.equal(s.factory.flow.stale, true, "stale after 30 minutes without a good read");
-    assert.equal(s.factory.flow.today.leadTime, "5 h");
+    assert.equal(s.factory.factories[0].week.lead, "5 h");
     gh.failListsWith = null;
     gh.closed = [];
     t = T0 + 45 * M;
     await feed.poll(); await feed.flowRead();
     s = await state(feed.port);
     assert.equal(s.factory.flow.stale, false);
-    assert.equal(s.factory.flow.today.leadTime, null, "no closes today: nothing");
+    assert.equal(s.factory.factories[0].week.lead, null, "no closes this week: nothing");
     assert.ok(logs.includes("github flow: reachable again"));
   } finally {
     await feed.close();
@@ -271,7 +265,7 @@ test("before the first good GitHub poll there are no figures", async () => {
   try {
     const { factories, ...factory } = (await state(feed.port)).factory;
     assert.deepEqual(factory, { source: "live", stale: false, ready: false, flow: { stale: false, ready: false } });
-    assert.deepEqual(factories.map((r) => [r.name, r.merged, r.lead, r.running]), [["See It Done", null, null, null], ["AWML", null, null, null]]);
+    assert.deepEqual(factories.map((r) => [r.name, r.week.merged, r.week.lead, r.running]), [["See It Done", null, null, null], ["AWML", null, null, null]]);
   } finally {
     await feed.close();
     await gh.close();
@@ -293,7 +287,7 @@ test("without a GitHub token the factory and the flow are samples, which raise n
     assert.equal(s.factory.stale, false);
     assert.ok(s.factory.stuck > 0);
     assert.equal(s.factory.flow.ready, true);
-    assert.equal(typeof s.factory.flow.week.leadTime, "string");
+    assert.equal(typeof s.factory.factories[0].allTime.lead, "string");
     assert.deepEqual(s.factory.over, NONE_OVER);
     assert.equal(s.factory.warning, "");
     assert.deepEqual(s.exceptions, []);
@@ -371,7 +365,7 @@ test("the warning names up to two stages over their limits, biggest excess first
     const s = await state(feed.port);
     // Over by: building 5, in review 3, new 2. The third is left out.
     assert.deepEqual(s.factory.over, { ...NONE_OVER, new: true, building: true, inReview: true, leadTime: true });
-    assert.equal(s.factory.flow.week.leadTime, "9 h", "a 9-hour week against a steady 5 hours");
+    assert.equal(s.factory.factories[0].week.lead, "9 h", "a 9-hour week against a steady 5 hours");
     assert.equal(s.factory.warning, "Building piling up · 6, usually 1 · In review piling up · 4, usually 1");
   } finally {
     await feed.close();
@@ -417,7 +411,7 @@ test("a broken history file starts afresh", async () => {
   }
 });
 
-test("the feed leaves workflow changes out of the flow and the year, and keeps what it learned in its state directory across a restart", async () => {
+test("the feed leaves workflow changes out of every window, and keeps what it learned in its state directory across a restart", async () => {
   const stateDir = tempDir();
   const gh = await startFakeGithub({
     counts: LIVE_COUNTS,
@@ -430,17 +424,17 @@ test("the feed leaves workflow changes out of the flow and the year, and keeps w
   let feed = await startFeed({ env: github(gh), port: 0, webRoot, stateDir, log: () => {}, now: () => T0 });
   await feed.flowRead();
   try {
-    await feed.yearRead();
-    const flow = (await state(feed.port)).factory.flow;
-    assert.deepEqual([flow.today, flow.year.leadTime], [{ leadTime: "5 h", merged: 1 }, "5 h"]);
-    assert.equal(lookups(), 4, "each pull request and issue asked about once, the flow and the year together");
+    await feed.historyRead();
+    const row = await seeItDone(feed);
+    assert.deepEqual([row.week, row.allTime], [{ lead: "5 h", merged: 1 }, { lead: "5 h", merged: 1 }]);
+    assert.equal(lookups(), 4, "each pull request and issue asked about once, the flow and the history together");
     await feed.close();
     gh.requests.length = 0;
     feed = await startFeed({ env: github(gh), port: 0, webRoot, stateDir, log: () => {}, now: () => T0 });
     await feed.flowRead();
-    await feed.yearRead();
+    await feed.historyRead();
     assert.equal(lookups(), 0, "nothing asked again after a restart");
-    assert.deepEqual((await state(feed.port)).factory.flow.today, { leadTime: "5 h", merged: 1 });
+    assert.deepEqual((await seeItDone(feed)).week, { lead: "5 h", merged: 1 });
   } finally {
     await feed.close();
     await gh.close();
@@ -455,13 +449,13 @@ test("a failed lookup keeps the last flow figures", async () => {
   const feed = await startFeed({ env: github(gh), port: 0, webRoot, log: (l) => logs.push(l), now: () => t });
   await feed.flowRead();
   try {
-    await feed.yearRead();
-    assert.equal((await state(feed.port)).factory.flow.today.merged, 1);
+    await feed.historyRead();
+    assert.equal((await seeItDone(feed)).week.merged, 1);
     gh.merged.push(mergedPull("2026-12-01T10:05:00Z", 21));
     gh.failLookupsWith = 502;
     t = T0 + 15 * M;
     await feed.poll(); await feed.flowRead();
-    assert.equal((await state(feed.port)).factory.flow.today.merged, 1, "the last good figures stay up");
+    assert.equal((await seeItDone(feed)).week.merged, 1, "the last good figures stay up");
     assert.ok(logs.some((l) => l.startsWith("github flow:") && l.includes("HTTP 502")));
   } finally {
     await feed.close();

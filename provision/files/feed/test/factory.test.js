@@ -1,6 +1,6 @@
 // The See It Done build factory, read straight from GitHub: the exact searches and headers
 // sent, the counts read, the build/ branch filter on open pull requests, the stuck issue's
-// title, the flow table's lead time and merges (London days, UTC fetches, pages), the control
+// title, the flow table's lead time and merges (UTC fetches, pages, the week, the month and all time), the control
 // limits, the history migration and the queue warning line.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,15 +8,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  fetchFactory, fetchFlow, fetchYear, workflowLookups, flowWindows, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, recordFactorySample, migrateFactoryHistory,
+  fetchFactory, fetchFlow, fetchHistory, flowFigures, workflowLookups, flowWindow, leadTimeText, leadTimeTrend, mergedBehind, recordFactorySample, migrateFactoryHistory,
   factoryLimits, factoryOver, factoryWarning, FIGURES, STAGES, RUNNERS,
 } from "../lib/factory.js";
-import { factoryFixture, flowFixture, yearFixture } from "../lib/fixture.js";
+import { factoryFixture, flowFixture } from "../lib/fixture.js";
 import { startFakeGithub, LIVE_COUNTS, Q, pull, run, job, comment, found, closedIssue, mergedPull, mentionedBy } from "./fake-github.js";
 
 const TOKEN = "github-test-token";
 const H = 60 * 60_000;
 const DAY = 24 * H;
+// The week's figures from a read of the flow, as the screen has them.
+const weekOf = (read) => { const { leadTimeMs, merged } = flowFigures(read, null).week; return { leadTimeMs, merged }; };
 
 const sentHeaders = (r) => {
   assert.equal(r.headers.accept, "application/vnd.github+json");
@@ -280,23 +282,19 @@ test("the sample factory has every stage, something stuck with a reason, and the
   for (const k of RUNNERS) assert.ok(Number.isInteger(f.queues[k].queued) && Number.isInteger(f.queues[k].running), k);
 });
 
-// --- The flow table: lead time and merges, today (London) and the last 7 days ---------------
+// --- The flow table: lead time and merges, the week, the month and all time ---------------
 
-test("flowWindows: the last 24 hours and the last 7 x 24 hours, fetched from the UTC date of the week's start", () => {
-  const w = flowWindows(new Date("2026-12-01T12:00:00Z"));
-  assert.equal(new Date(w.today).toISOString(), "2026-11-30T12:00:00.000Z");
+test("flowWindow: the last 7 x 24 hours, fetched from the UTC date of the week's start", () => {
+  const w = flowWindow(new Date("2026-12-01T12:00:00Z"));
   assert.equal(new Date(w.week).toISOString(), "2026-11-24T12:00:00.000Z");
   assert.equal(w.since, "2026-11-24");
 });
 
-test("fetchFlow asks for issues closed as completed and pull requests merged since the earlier window's UTC date, 100 a page", async () => {
+test("fetchFlow asks for issues closed as completed and pull requests merged since the week's UTC date, 100 a page", async () => {
   const now = new Date("2026-12-01T12:00:00Z");
   const gh = await startFakeGithub();
   try {
-    assert.deepEqual(await fetchFlow(gh.url, TOKEN, now), {
-      today: { leadTimeMs: null, merged: 0 },
-      week: { leadTimeMs: null, merged: 0 },
-    });
+    assert.deepEqual(weekOf(await fetchFlow(gh.url, TOKEN, now)), { leadTimeMs: null, merged: 0 });
     const qs = gh.requests.map((r) => r.params);
     assert.deepEqual(qs.sort((a, b) => a.q.localeCompare(b.q)), [
       { q: "is:issue is:closed reason:completed closed:>=2026-11-24 repo:chrismdp/seeitdone", per_page: "100", page: "1" },
@@ -308,29 +306,27 @@ test("fetchFlow asks for issues closed as completed and pull requests merged sin
   }
 });
 
-test("fetchFlow: the median lead time and the merges in the last 24 hours and the last 7 days, filtered exactly by timestamp", async () => {
+test("fetchFlow: the median lead time and the merges in the last 7 days, filtered exactly by timestamp", async () => {
   const now = new Date("2026-12-01T12:00:00Z");
   const gh = await startFakeGithub({
     closed: [
       closedIssue("2026-12-01T09:00:00Z", 2),
       closedIssue("2026-12-01T00:30:00Z", 6),
-      closedIssue("2026-11-30T13:00:00Z", 30), // inside the 24 hours by an hour
-      closedIssue("2026-11-30T11:00:00Z", 70), // the week only
+      closedIssue("2026-11-30T13:00:00Z", 30),
+      closedIssue("2026-11-30T11:00:00Z", 70),
       closedIssue("2026-11-24T13:00:00Z", 100), // inside the 7 days by an hour
       closedIssue("2026-11-24T11:00:00Z", 500), // fetched (same UTC date), but outside the 7 days
     ],
     merged: [
       mergedPull("2026-12-01T10:00:00Z"),
       mergedPull("2026-11-30T13:00:00Z"),
-      mergedPull("2026-11-30T11:00:00Z"), // the week only
+      mergedPull("2026-11-30T11:00:00Z"),
       mergedPull("2026-11-24T08:00:00Z"), // fetched, but outside the 7 days
     ],
   });
   try {
-    assert.deepEqual(await fetchFlow(gh.url, TOKEN, now), {
-      today: { leadTimeMs: 6 * H, merged: 2 }, // the median of 2, 6 and 30 h
-      week: { leadTimeMs: 30 * H, merged: 3 }, // the median of 2, 6, 30, 70 and 100 h
-    });
+    // The median of 2, 6, 30, 70 and 100 h.
+    assert.deepEqual(weekOf(await fetchFlow(gh.url, TOKEN, now)), { leadTimeMs: 30 * H, merged: 3 });
   } finally {
     await gh.close();
   }
@@ -343,9 +339,9 @@ test("fetchFlow reads every page of a long list", async () => {
   const merged = Array.from({ length: 101 }, () => mergedPull("2026-12-01T10:00:00Z"));
   const gh = await startFakeGithub({ closed, merged });
   try {
-    const flow = await fetchFlow(gh.url, TOKEN, now);
-    assert.equal(flow.today.leadTimeMs, 115.5 * 60_000);
-    assert.equal(flow.today.merged, 101);
+    const flow = weekOf(await fetchFlow(gh.url, TOKEN, now));
+    assert.equal(flow.leadTimeMs, 115.5 * 60_000);
+    assert.equal(flow.merged, 101);
     const pages = (word) => gh.requests.filter((r) => r.params.q?.includes(word)).map((r) => r.params.page);
     assert.deepEqual(pages("is:closed"), ["1", "2", "3"]);
     assert.deepEqual(pages("is:merged"), ["1", "2"]);
@@ -358,7 +354,7 @@ test("fetchFlow counts a merged pull request by its closing time when the merge 
   const now = new Date("2026-12-01T12:00:00Z");
   const gh = await startFakeGithub({ merged: [{ number: 1, closed_at: "2026-12-01T10:00:00Z", pull_request: {} }] });
   try {
-    assert.equal((await fetchFlow(gh.url, TOKEN, now)).today.merged, 1);
+    assert.equal(weekOf(await fetchFlow(gh.url, TOKEN, now)).merged, 1);
   } finally {
     await gh.close();
   }
@@ -400,10 +396,8 @@ test("fetchFlow leaves out pull requests that change .github/workflows/ or .gith
     timelines: { 10: [mentionedBy(20, "2026-12-01T09:00:00Z")], 11: [mentionedBy(21, "2026-12-01T10:00:00Z")] },
   });
   try {
-    assert.deepEqual(await fetchFlow(gh.url, TOKEN, now), {
-      today: { leadTimeMs: 4 * H, merged: 1 }, // the median of 2 and 6 h; #20 only
-      week: { leadTimeMs: 4 * H, merged: 1 },
-    });
+    // The median of 2 and 6 h; #20 only.
+    assert.deepEqual(weekOf(await fetchFlow(gh.url, TOKEN, now)), { leadTimeMs: 4 * H, merged: 1 });
     lookupsOf(gh).forEach((p, i) => sentHeaders(gh.requests.find((r) => r.path === p)));
   } finally {
     await gh.close();
@@ -423,7 +417,7 @@ test("the closing pull request is the one in the repository merged nearest the c
     },
   });
   try {
-    assert.equal((await fetchFlow(gh.url, TOKEN, now)).today.leadTimeMs, 4 * H, "both stay in: the median of 3 and 5 h");
+    assert.equal(weekOf(await fetchFlow(gh.url, TOKEN, now)).leadTimeMs, 4 * H, "both stay in: the median of 3 and 5 h");
   } finally {
     await gh.close();
   }
@@ -434,7 +428,7 @@ test("a pull request's files are read page by page, 100 a page", async () => {
   const many = [...Array.from({ length: 150 }, (_, i) => `src/f${i}.ts`), ".github/workflows/late.yml"];
   const gh = await startFakeGithub({ merged: [mergedPull("2026-12-01T10:00:00Z", 40)], files: { 40: many } });
   try {
-    assert.equal((await fetchFlow(gh.url, TOKEN, now)).today.merged, 0);
+    assert.equal(weekOf(await fetchFlow(gh.url, TOKEN, now)).merged, 0);
     assert.deepEqual(gh.requests.filter((r) => r.path.endsWith("/files")).map((r) => [r.params.per_page, r.params.page]), [["100", "1"], ["100", "2"]]);
   } finally {
     await gh.close();
@@ -451,14 +445,14 @@ test("what was learned about each pull request and issue is kept in a file, so o
     timelines: { 10: [mentionedBy(20, "2026-12-01T09:00:00Z")] },
   });
   try {
-    const flow = await fetchFlow(gh.url, TOKEN, now, fetch, workflowLookups({ baseUrl: gh.url, token: TOKEN, file }));
-    assert.equal(flow.today.merged, 1);
+    const flow = weekOf(await fetchFlow(gh.url, TOKEN, now, fetch, workflowLookups({ baseUrl: gh.url, token: TOKEN, file })));
+    assert.equal(flow.merged, 1);
     assert.equal(lookupsOf(gh).length, 3, "#20's files, #21's files and #10's timeline");
     // A new feed, the same file: nothing asked again; a new pull request is.
     gh.requests.length = 0;
     gh.merged.push(mergedPull("2026-12-01T11:00:00Z", 22));
-    const again = await fetchFlow(gh.url, TOKEN, now, fetch, workflowLookups({ baseUrl: gh.url, token: TOKEN, file }));
-    assert.equal(again.today.merged, 2);
+    const again = weekOf(await fetchFlow(gh.url, TOKEN, now, fetch, workflowLookups({ baseUrl: gh.url, token: TOKEN, file })));
+    assert.equal(again.merged, 2);
     assert.deepEqual(lookupsOf(gh), ["/repos/chrismdp/seeitdone/pulls/22/files"]);
     assert.ok(!fs.readFileSync(file, "utf8").includes(TOKEN));
   } finally {
@@ -471,8 +465,8 @@ test("a broken or missing lookups file is a fresh start", async () => {
   fs.writeFileSync(file, "{not json");
   const gh = await startFakeGithub({ merged: [mergedPull("2026-12-01T10:00:00Z", 20)] });
   try {
-    const flow = await fetchFlow(gh.url, TOKEN, new Date("2026-12-01T12:00:00Z"), fetch, workflowLookups({ baseUrl: gh.url, token: TOKEN, file }));
-    assert.equal(flow.today.merged, 1);
+    const flow = weekOf(await fetchFlow(gh.url, TOKEN, new Date("2026-12-01T12:00:00Z"), fetch, workflowLookups({ baseUrl: gh.url, token: TOKEN, file })));
+    assert.equal(flow.merged, 1);
     assert.equal(lookupsOf(gh).length, 1);
   } finally {
     await gh.close();
@@ -489,53 +483,91 @@ test("fetchFlow fails when a pull request's files cannot be read, naming the sta
   }
 });
 
-// --- The year: read once a day, the issues in chunks under GitHub's 1000 results ---------------
+// --- The month and all time: the history, read once a day in chunks under GitHub's 1000 results ---
 
 const noPause = { pause: async () => {} };
+// The fake's repository was created on CREATED (its default).
+const CREATED = "2026-05-01";
+const flowOf = async (gh, now, options = noPause) => flowFigures(await fetchFlow(gh.url, TOKEN, now), await fetchHistory(gh.url, TOKEN, now, options));
 
-test("fetchYear: the median lead time of the 365 days' closes, the merges in them, and the days since the first merge", async () => {
+test("flowFigures: the median lead time and the merges of the last 7 days, the last 30 days and all time, with the days each covers", async () => {
   const now = new Date("2026-12-01T12:00:00Z");
   const gh = await startFakeGithub({
     closed: [
       closedIssue("2026-12-01T09:00:00Z", 2),
-      closedIssue("2026-06-01T09:00:00Z", 10),
-      closedIssue("2025-12-01T13:00:00Z", 30), // inside the 365 days by an hour
-      closedIssue("2025-12-01T11:00:00Z", 500), // fetched (same UTC date), but outside
+      closedIssue("2026-11-01T13:00:00Z", 10), // inside the 30 days by an hour
+      closedIssue("2026-11-01T11:00:00Z", 30), // all time only
     ],
-    merged: [mergedPull("2026-11-30T10:00:00Z"), mergedPull("2026-11-17T12:00:00Z"), mergedPull("2026-12-01T10:00:00Z")],
+    merged: [mergedPull("2026-12-01T10:00:00Z"), mergedPull("2026-11-24T11:00:00Z"), mergedPull("2026-11-01T11:00:00Z"), mergedPull("2026-10-22T12:00:00Z")],
   });
   try {
-    assert.deepEqual(await fetchYear(gh.url, TOKEN, now, noPause), { leadTimeMs: 10 * H, merged: 3, days: 14 });
+    assert.deepEqual(await flowOf(gh, now), {
+      week: { leadTimeMs: 2 * H, merged: 1, days: 7 },
+      month: { leadTimeMs: 6 * H, merged: 2, days: 30 },
+      allTime: { leadTimeMs: 10 * H, merged: 4, days: 40 },
+    });
   } finally {
     await gh.close();
   }
 });
 
-test("fetchYear reads the merges and the closes in chunks that each cover the year once", async () => {
+test("flowFigures: a day-old history still counts what merged since, once, and one too old to reach the week gives no month or all time", async () => {
+  const merged = [mergedPull("2026-11-10T12:00:00Z"), mergedPull("2026-11-30T09:00:00Z")];
+  const gh = await startFakeGithub({ merged });
+  const allTime = async (read) => flowFigures(await fetchFlow(gh.url, TOKEN, new Date("2026-12-01T12:00:00Z")), read).allTime?.merged;
+  try {
+    const yesterday = await fetchHistory(gh.url, TOKEN, new Date("2026-11-30T12:00:00Z"), noPause);
+    const old = await fetchHistory(gh.url, TOKEN, new Date("2026-11-24T11:00:00Z"), noPause);
+    gh.merged.push(mergedPull("2026-12-01T09:00:00Z"));
+    assert.equal(await allTime(yesterday), 3);
+    assert.equal(await allTime(old), undefined, "merges between the two reads would be missing");
+    assert.equal(await allTime(null), undefined);
+    assert.equal(flowFigures(null, yesterday), null, "nothing without the week");
+  } finally {
+    await gh.close();
+  }
+});
+
+test("flowFigures: a factory merging for less than a window covers only its own days, at least one", async () => {
+  const now = new Date("2026-12-01T12:00:00Z");
+  const gh = await startFakeGithub({ merged: [mergedPull("2026-12-01T11:00:00Z")] });
+  const days = async () => { const f = await flowOf(gh, now); return [f.week.days, f.month.days, f.allTime.days]; };
+  try {
+    assert.deepEqual(await days(), [1, 1, 1], "a first merge an hour ago counts as a day");
+    gh.merged = [mergedPull("2026-11-21T12:00:00Z")];
+    assert.deepEqual(await days(), [7, 10, 10]);
+    gh.merged = [];
+    assert.deepEqual(await days(), [null, null, null]);
+  } finally {
+    await gh.close();
+  }
+});
+
+test("fetchHistory reads the merges and the closes in chunks that each cover the time since the repository was created once", async () => {
   const now = new Date("2026-12-01T12:00:00Z");
   const gh = await startFakeGithub();
   try {
-    await fetchYear(gh.url, TOKEN, now, noPause);
+    await fetchHistory(gh.url, TOKEN, now, noPause);
     gh.requests.forEach(sentHeaders);
     for (const word of ["is:merged", "is:closed"]) {
-      const ranges = gh.requests.filter((r) => r.params.q.includes(word)).map((r) => {
+      const ranges = gh.requests.filter((r) => r.params.q?.includes(word)).map((r) => {
         assert.equal(r.params.per_page, "100");
         assert.equal(r.params.page, "1");
         return /(?:closed|merged):(\S+)\.\.(\S+) /.exec(r.params.q).slice(1);
       });
-      assert.equal(ranges[0][0], "2025-12-01");
+      assert.equal(ranges[0][0], CREATED);
       assert.equal(ranges.at(-1)[1], "2026-12-01");
       for (let i = 1; i < ranges.length; i++) {
         assert.equal(Date.parse(ranges[i][0]) - Date.parse(ranges[i - 1][1]), DAY, "each chunk starts the day after the last ends");
       }
-      assert.ok(ranges.length <= 14, `${ranges.length} chunks`);
+      assert.ok(ranges.length <= 8, `${ranges.length} chunks`);
     }
   } finally {
     await gh.close();
   }
 });
 
-test("fetchYear leaves out pull requests that change .github/workflows/, and the issues they closed", async () => {
+test("fetchHistory leaves out pull requests that change .github/workflows/, and the issues they closed, unless told to count them", async () => {
   const now = new Date("2026-12-01T12:00:00Z");
   const gh = await startFakeGithub({
     closed: [closedIssue("2026-06-01T09:00:02Z", 10, 10), closedIssue("2026-07-01T09:00:02Z", 900, 11), closedIssue("2026-08-01T09:00:00Z", 20, 12)],
@@ -544,35 +576,37 @@ test("fetchYear leaves out pull requests that change .github/workflows/, and the
     timelines: { 10: [mentionedBy(20, "2026-06-01T09:00:00Z")], 11: [mentionedBy(21, "2026-07-01T09:00:00Z")] },
   });
   try {
-    const year = await fetchYear(gh.url, TOKEN, now, noPause);
-    assert.equal(year.merged, 2, "#20 and #22");
-    assert.equal(year.leadTimeMs, 15 * H, "the median of 10 and 20 h");
+    const { allTime } = await flowOf(gh, now);
+    assert.equal(allTime.merged, 2, "#20 and #22");
+    assert.equal(allTime.leadTimeMs, 15 * H, "the median of 10 and 20 h");
+    const every = (await flowOf(gh, now, { ...noPause, lookups: null })).allTime;
+    assert.deepEqual([every.merged, every.leadTimeMs], [3, 20 * H]);
   } finally {
     await gh.close();
   }
 });
 
-test("fetchYear splits a chunk with more than GitHub's 1000 results, and reads every page", async () => {
+test("fetchHistory splits a chunk with more than GitHub's 1000 results, and reads every page", async () => {
   const now = new Date("2026-12-01T12:00:00Z");
-  // 1500 closes in one chunk of the year: 750 that took 1 h, 750 that took 3 h, on two days.
+  // 1500 closes in one chunk: 750 that took 1 h, 750 that took 3 h, on two days.
   const closed = [
-    ...Array.from({ length: 750 }, () => closedIssue("2026-05-20T10:00:00Z", 1)),
-    ...Array.from({ length: 750 }, () => closedIssue("2026-06-10T10:00:00Z", 3)),
+    ...Array.from({ length: 750 }, () => closedIssue("2026-05-03T10:00:00Z", 1)),
+    ...Array.from({ length: 750 }, () => closedIssue("2026-05-25T10:00:00Z", 3)),
   ];
   const gh = await startFakeGithub({ closed });
   try {
-    assert.equal((await fetchYear(gh.url, TOKEN, now, noPause)).leadTimeMs, 2 * H, "all 1500 read: the median of 1 h and 3 h");
+    assert.equal((await fetchHistory(gh.url, TOKEN, now, { ...noPause, lookups: null })).closes.length, 1500);
   } finally {
     await gh.close();
   }
 });
 
-test("fetchYear pauses before every request after the first, the files and timelines it asks about included", async () => {
+test("fetchHistory pauses before every request after the first, the files and timelines it asks about included", async () => {
   const now = new Date("2026-12-01T12:00:00Z");
   const gh = await startFakeGithub({ closed: [closedIssue("2026-06-01T09:00:00Z", 10)], merged: [mergedPull("2026-06-01T08:00:00Z", 5)] });
   const pauses = [];
   try {
-    await fetchYear(gh.url, TOKEN, now, { pause: async (ms) => { pauses.push([ms, gh.requests.length]); } });
+    await fetchHistory(gh.url, TOKEN, now, { pause: async (ms) => { pauses.push([ms, gh.requests.length]); } });
     assert.equal(pauses.length, gh.requests.length - 1);
     assert.equal(lookupsOf(gh).length, 2, "#5's files and #1's timeline");
     pauses.forEach(([ms, asked], i) => {
@@ -584,32 +618,11 @@ test("fetchYear pauses before every request after the first, the files and timel
   }
 });
 
-test("fetchYear: no merges and no closes in the year give nothing to show", async () => {
-  const gh = await startFakeGithub();
-  try {
-    assert.deepEqual(await fetchYear(gh.url, TOKEN, new Date("2026-12-01T12:00:00Z"), noPause), { leadTimeMs: null, merged: 0, days: null });
-  } finally {
-    await gh.close();
-  }
-});
-
-test("fetchYear: the days are at least one and at most 365", async () => {
-  const now = new Date("2026-12-01T12:00:00Z");
-  const gh = await startFakeGithub({ merged: [mergedPull("2026-12-01T11:00:00Z")] });
-  try {
-    assert.equal((await fetchYear(gh.url, TOKEN, now, noPause)).days, 1, "a first merge an hour ago counts as a day");
-    gh.merged = [mergedPull("2025-12-01T08:00:00Z")]; // fetched (same UTC date), from before the 365 days
-    assert.equal((await fetchYear(gh.url, TOKEN, now, noPause)).days, 365);
-  } finally {
-    await gh.close();
-  }
-});
-
-test("fetchYear fails on an HTTP error, naming the status and never the token", async () => {
+test("fetchHistory fails on an HTTP error, naming the status and never the token", async () => {
   const gh = await startFakeGithub();
   gh.failListsWith = 502;
   try {
-    await assert.rejects(fetchYear(gh.url, TOKEN, new Date("2026-12-01T12:00:00Z"), noPause), (err) => {
+    await assert.rejects(fetchHistory(gh.url, TOKEN, new Date("2026-12-01T12:00:00Z"), noPause), (err) => {
       assert.match(err.message, /HTTP 502/);
       assert.ok(!err.message.includes(TOKEN));
       return true;
@@ -619,40 +632,22 @@ test("fetchYear fails on an HTTP error, naming the status and never the token", 
   }
 });
 
-test("the sample year has a lead time, merges and days", () => {
-  const y = yearFixture();
-  assert.ok(Number.isFinite(y.leadTimeMs));
-  assert.ok(Number.isInteger(y.merged));
-  assert.ok(y.days > 0);
-});
-
-test("leadTimeTrend: today's lead time against the 7 days', faster or slower, and nothing without both", () => {
-  const H = 60 * 60_000;
+test("leadTimeTrend: the week's lead time against the month's, faster or slower, and nothing without both", () => {
   assert.equal(leadTimeTrend(11 * H, 31 * H), "faster");
   assert.equal(leadTimeTrend(40 * H, 31 * H), "slower");
   assert.equal(leadTimeTrend(31 * H, 31 * H), null, "the same is neither");
-  assert.equal(leadTimeTrend(null, 31 * H), null, "no issue closed today");
+  assert.equal(leadTimeTrend(null, 31 * H), null, "no issue closed this week");
   assert.equal(leadTimeTrend(11 * H, null), null);
 });
 
-test("mergedPerDay: the 7 days' merges as a whole-number daily average", () => {
-  assert.equal(mergedPerDay(123, 14), 9, "over a given number of days");
-  assert.equal(mergedPerDay(5, null), null, "no days, no average");
-  assert.equal(mergedPerDay(155), 22);
-  assert.equal(mergedPerDay(0), 0);
-  assert.equal(mergedPerDay(3), 0);
-  assert.equal(mergedPerDay(4), 1, "a half rounds up");
-  assert.equal(mergedPerDay(null), null, "no count, no average");
-});
-
-test("mergedBehind: today's merges below the 7 days' daily average, and not without both", () => {
-  assert.equal(mergedBehind(1, 14), true, "under 2 a day");
-  assert.equal(mergedBehind(2, 14), false, "the average is not behind");
-  assert.equal(mergedBehind(3, 14), false);
-  assert.equal(mergedBehind(0, 3), true, "none today against some this week");
-  assert.equal(mergedBehind(0, 0), false, "a quiet week asks for nothing");
-  assert.equal(mergedBehind(null, 14), false);
-  assert.equal(mergedBehind(1, null), false);
+test("mergedBehind: fewer merges a day this week than this month, and not without both", () => {
+  const w = (merged, days) => ({ merged, days });
+  assert.equal(mergedBehind(w(13, 7), w(60, 30)), true, "under 2 a day");
+  assert.equal(mergedBehind(w(14, 7), w(60, 30)), false, "the month's pace is not behind");
+  assert.equal(mergedBehind(w(20, 7), w(24, 12)), false, "a young month is over its own days");
+  assert.equal(mergedBehind(w(0, null), w(0, null)), false);
+  assert.equal(mergedBehind(w(1, 7), null), false);
+  assert.equal(mergedBehind(null, w(1, 30)), false);
 });
 
 test("leadTimeText: minutes under an hour, hours under 48, then days to one decimal", () => {
@@ -670,9 +665,9 @@ test("leadTimeText: minutes under an hour, hours under 48, then days to one deci
   assert.equal(leadTimeText(null), null, "no closes: nothing to show");
 });
 
-test("the sample flow has both windows", () => {
+test("the sample flow has every window", () => {
   const f = flowFixture();
-  for (const w of ["today", "week"]) {
+  for (const w of ["week", "month", "allTime"]) {
     assert.ok(Number.isFinite(f[w].leadTimeMs), w);
     assert.ok(Number.isInteger(f[w].merged), w);
   }
@@ -802,11 +797,12 @@ test("factoryWarning: two or more over, biggest excess first, at most two, on on
 test("factoryRow: a factory's figures as its row shows them, by name", async () => {
   const { factoryRow } = await import("../lib/factory.js");
   const H = 60 * 60_000;
-  const flow = { today: { leadTimeMs: 5 * H, merged: 2 }, week: { leadTimeMs: 9 * H, merged: 35 } };
+  const flow = { week: { leadTimeMs: 5 * H, merged: 2, days: 7 }, month: { leadTimeMs: 9 * H, merged: 35, days: 30 }, allTime: null };
   assert.deepEqual(factoryRow("AWML", { flow, workers: { running: 3, queued: 1, oldestMs: 11 * 60_000 }, limit: 10 }), {
-    name: "AWML", stale: false, merged: 2, perDay: 5, behind: true, lead: "5 h", leadWeek: "9 h", trend: "faster",
+    name: "AWML", stale: false, behind: true, trend: "faster",
+    week: { merged: 2, lead: "5 h" }, month: { merged: 35, lead: "9 h" }, allTime: { merged: null, lead: null },
     running: 3, limit: 10, queued: 1, late: true,
   });
   const none = factoryRow("See It Done");
-  assert.deepEqual([none.merged, none.lead, none.running, none.queued, none.late], [null, null, null, 0, false], "nothing read yet");
+  assert.deepEqual([none.week.merged, none.week.lead, none.running, none.queued, none.late], [null, null, null, 0, false], "nothing read yet");
 });

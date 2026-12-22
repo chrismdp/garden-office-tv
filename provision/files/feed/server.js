@@ -21,10 +21,10 @@ import { fileURLToPath } from "node:url";
 import { initialTakeover, stepTakeover, viewTakeover, nextTakeoverChange } from "./lib/takeover.js";
 import { summarise, createWorldSource, fetchWorld, fetchGoals, goalsFrom } from "./lib/sid.js";
 import { assignSlots, pickShown } from "./lib/slots.js";
-import { fixture, goalsFixture, factoryFixture, flowFixture, yearFixture, awmlFixture } from "./lib/fixture.js";
-import { fetchAwml } from "./lib/awml.js";
+import { fixture, goalsFixture, factoryFixture, flowFixture, awmlFixture } from "./lib/fixture.js";
+import { fetchAwml, AWML_REPOS } from "./lib/awml.js";
 import {
-  fetchFactory, fetchFlow, fetchYear, workflowLookups, YEAR_PAUSE_MS, leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory, factoryRow,
+  fetchFactory, fetchFlow, fetchHistory, flowFigures, workflowLookups, HISTORY_PAUSE_MS, GITHUB_API, STAGES, recordFactorySample, migrateFactoryHistory, factoryRow,
   factoryLimits, factoryOver, factoryWarning, FIGURES,
 } from "./lib/factory.js";
 import { ENTITIES, WATCHED, createDoorEvents } from "./lib/ha-events.js";
@@ -68,9 +68,9 @@ const FACTORY_STALE_MS = 15 * 60_000;
 // The factory's flow line: read every 15 minutes, stale after 30 without a good read.
 const FLOW_MS = 15 * 60_000;
 const FLOW_STALE_MS = 30 * 60_000;
-// The factory's year: read once a day, and an hour after a failed read, the last good one kept.
-const YEAR_MS = 24 * 60 * 60_000;
-const YEAR_RETRY_MS = 60 * 60_000;
+// The factories' history, for the month and all time: read once a day, and an hour after a failed read, the last good one kept.
+const HISTORY_MS = 24 * 60 * 60_000;
+const HISTORY_RETRY_MS = 60 * 60_000;
 // BBC News's homepage, for a major story in its billboard (lib/news.js): read every 5 minutes,
 // stale after 15 without a good read.
 const NEWS_MS = 5 * 60_000;
@@ -145,18 +145,19 @@ export async function startFeed({
   let flowAskedAt = null;
   // The AWML factories, read with the factory's figures every 2 minutes: stale after 15 minutes.
   const awmlSource = createWorldSource({ startedAt: now(), staleAfterMs: FACTORY_STALE_MS });
-  let year = null; // the last good year: {leadTimeMs, merged, days}
-  let yearReadAt = null; // when the last good year was read
-  let yearAskedAt = null;
-  let yearError = null;
-  let yearInFlight = Promise.resolve();
   let flowInFlight = Promise.resolve();
-  const yearPauseMs = Number(env.GITHUB_PAUSE_MS ?? YEAR_PAUSE_MS);
   // Which merged pull requests changed the factory's own workflows, and which closed each issue:
-  // one record the flow and the year share, kept in factory-prs.json.
+  // one record the flow and the history share, kept in factory-prs.json.
   const lookups = githubConfigured
     ? workflowLookups({ baseUrl: githubUrl, token: env.GITHUB_TOKEN, file: stateDir ? path.join(stateDir, "factory-prs.json") : null })
     : null;
+  // Each factory's history, the last good read kept, with when it was last asked and its error.
+  const historyPauseMs = Number(env.GITHUB_PAUSE_MS ?? HISTORY_PAUSE_MS);
+  const histories = {
+    seeitdone: { name: "history", options: { lookups }, read: null, askedAt: null, error: null },
+    awml: { name: "awml history", options: { repos: AWML_REPOS, lookups: null }, read: null, askedAt: null, error: null },
+  };
+  let historyInFlight = Promise.resolve();
   // BBC News, read every 5 minutes when NEWS_URL is set: the last good read stays up, stale
   // after 15 minutes. news.json keeps which story leads and since when, so a restart does not
   // start a story's three hours again.
@@ -283,33 +284,26 @@ export async function startFeed({
   // The factory: what waits on Chris and what is stuck, the five stages (never drawn as
   // numbers), which live figures are over their control limit and the warning line (never for
   // stale or sample figures), and the flow line.
-  function liveFlow(t) {
-    const v = flowSource.view(t);
-    return githubConfigured && !v.stale ? v.world : null;
+  function seeItDoneFlow(t) {
+    const { world } = flowSource.view(t);
+    return githubConfigured ? flowFigures(world, histories.seeitdone.read) : world;
+  }
+  function liveWeekLeadTime(t) {
+    return githubConfigured && !flowSource.view(t).stale ? seeItDoneFlow(t)?.week.leadTimeMs ?? null : null;
   }
   function flowView(t) {
     const v = flowSource.view(t);
-    const head = { stale: v.stale, ready: Boolean(v.world) };
-    if (!v.world) return head;
-    const shown = (w) => ({ leadTime: leadTimeText(w.leadTimeMs), merged: w.merged });
-    const { today, week } = v.world;
-    return {
-      ...head,
-      today: shown(today),
-      week: { ...shown(week), mergedPerDay: mergedPerDay(week.merged) },
-      year: year && { leadTime: leadTimeText(year.leadTimeMs), mergedPerDay: mergedPerDay(year.merged, year.days) },
-      trend: leadTimeTrend(today.leadTimeMs, week.leadTimeMs),
-      mergedBehind: mergedBehind(today.merged, week.merged),
-    };
+    return { stale: v.stale, ready: Boolean(v.world) };
   }
   // The table: one row per factory, See It Done's first, each with its own freshness.
   function factoriesView(t) {
     const f = factorySource.view(t);
     const fl = flowSource.view(t);
     const a = awmlSource.view(t);
+    const awmlFlow = githubConfigured ? flowFigures(a.world?.recent, histories.awml.read) : a.world?.flow;
     return [
-      factoryRow("See It Done", { flow: fl.world, workers: f.world?.queues?.machine ?? null, limit: f.world?.limits?.machine, stale: fl.stale || f.stale }),
-      factoryRow("AWML", { flow: a.world, workers: a.world, stale: a.stale }),
+      factoryRow("See It Done", { flow: seeItDoneFlow(t), workers: f.world?.queues?.machine ?? null, limit: f.world?.limits?.machine, stale: fl.stale || f.stale }),
+      factoryRow("AWML", { flow: awmlFlow, workers: a.world, stale: a.stale }),
     ];
   }
   function factoryView() {
@@ -318,7 +312,7 @@ export async function startFeed({
     const head = { source: githubConfigured ? "live" : "sample", stale: v.stale, ready: Boolean(v.world) };
     if (!v.world) return { ...head, flow: flowView(t), factories: factoriesView(t) };
     const f = v.world;
-    const figures = { ...f, leadTime: liveFlow(t)?.week.leadTimeMs ?? null };
+    const figures = { ...f, leadTime: liveWeekLeadTime(t) };
     const limits = factoryLimits(factoryHistory, new Date(t));
     const live = githubConfigured && !v.stale;
     const over = factoryOver(figures, limits);
@@ -723,7 +717,7 @@ export async function startFeed({
     const flowDue = flowAskedAt == null || t - flowAskedAt >= FLOW_MS;
     if (flowDue) flowAskedAt = t;
     const flowAsked = !flowDue ? null : githubConfigured ? fetchFlow(githubUrl, env.GITHUB_TOKEN, new Date(t), fetch, lookups) : Promise.resolve(flowFixture());
-    // Read apart from the poll, as the year is: the first read after a start asks about every
+    // Read apart from the poll, as the history is: the first read after a start asks about every
     // pull request and issue of the week it has not met, which takes a few minutes.
     if (flowAsked) {
       flowInFlight = flowAsked.then((flow) => {
@@ -734,22 +728,22 @@ export async function startFeed({
         if (flowSource.fail(err, t)) log(`github flow: ${err.message}; keeping the last flow figures`);
       }).then(() => broadcast());
     }
-    // The year once a day, an hour after a failure, read apart from the poll: its requests are
-    // paced, so it takes a minute or two.
-    const yearWait = yearError || yearReadAt == null ? YEAR_RETRY_MS : YEAR_MS;
-    const yearDue = yearAskedAt == null || t - yearAskedAt >= yearWait;
-    if (yearDue) {
-      yearAskedAt = t;
-      const asked = githubConfigured ? fetchYear(githubUrl, env.GITHUB_TOKEN, new Date(t), { pauseMs: yearPauseMs, lookups }) : Promise.resolve(yearFixture());
-      yearInFlight = asked.then((read) => {
-        if (yearError) log("github year: reachable again");
-        year = read;
-        yearReadAt = t;
-        yearError = null;
-      }, (err) => {
-        if (err.message !== yearError) log(`github year: ${err.message}; keeping the last year's figures`);
-        yearError = err.message;
-      }).then(() => broadcast());
+    // Each factory's history once a day, an hour after a failure, read apart from the poll and one
+    // after the other: the requests are paced, so it takes a few minutes.
+    if (githubConfigured) for (const h of Object.values(histories)) {
+      const wait = h.error || h.read == null ? HISTORY_RETRY_MS : HISTORY_MS;
+      if (h.askedAt != null && t - h.askedAt < wait) continue;
+      h.askedAt = t;
+      historyInFlight = historyInFlight
+        .then(() => fetchHistory(githubUrl, env.GITHUB_TOKEN, new Date(t), { pauseMs: historyPauseMs, ...h.options }))
+        .then((read) => {
+          if (h.error) log(`github ${h.name}: reachable again`);
+          h.read = read;
+          h.error = null;
+        }, (err) => {
+          if (err.message !== h.error) log(`github ${h.name}: ${err.message}; keeping the last month and all-time figures`);
+          h.error = err.message;
+        }).then(() => broadcast());
     }
     // BBC News every 5 minutes, failures included.
     const newsDue = newsUrl != null && (newsAskedAt == null || t - newsAskedAt >= NEWS_MS);
@@ -778,7 +772,7 @@ export async function startFeed({
       factorySource.succeed(figures, t);
       if (failing) log("github: reachable again");
       if (githubConfigured) {
-        const next = recordFactorySample(factoryHistory, t, { ...figures, leadTime: liveFlow(t)?.week.leadTimeMs ?? null });
+        const next = recordFactorySample(factoryHistory, t, { ...figures, leadTime: liveWeekLeadTime(t) });
         if (next !== factoryHistory) {
           factoryHistory = next;
           if (factoryHistoryFile) {
@@ -1248,7 +1242,7 @@ export async function startFeed({
     phonePort: phoneBound,
     poll, // See It Done, GitHub and the files now, rather than at the next minute
     flowRead: () => flowInFlight, // the flow read in flight, settled when there is none
-    yearRead: () => yearInFlight, // the factory's year read in flight, settled when there is none
+    historyRead: () => historyInFlight, // the factories' history reads in flight, settled when there is none
     async close() {
       closing = true;
       clearInterval(pollTimer);

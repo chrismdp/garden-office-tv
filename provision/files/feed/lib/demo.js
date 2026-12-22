@@ -8,7 +8,7 @@
 
 import { summarise, goalsFrom } from "./sid.js";
 import { assignSlots, pickShown } from "./slots.js";
-import { leadTimeText, leadTimeTrend, mergedBehind, mergedPerDay, factoryRow } from "./factory.js";
+import { factoryRow } from "./factory.js";
 import { decisionCards, needsCards, queueRule, loadRule, rankExceptions, aboveRain } from "./exceptions.js";
 import { applyEntities, homeView } from "./home.js";
 import { homeFixture } from "./home-fixture.js";
@@ -69,14 +69,13 @@ function demoMarkets(now) {
   };
 }
 
-// The factory line in both its colours: fewer changes in the last 24 hours than the week's daily
-// average (red), and a lead time faster than the week's (green). Under it the runner queues, with
-// a machine.dev job queued long enough to show red.
+// The factories in both their colours: See It Done merging fewer a day this week than this month
+// (red) with a shorter lead time (green), and AWML the other way round. See It Done's machine.dev
+// has a job queued long enough to show red.
 function demoFactory(now) {
-  const today = { leadTimeMs: 6 * H, merged: 3 };
-  const week = { leadTimeMs: 9 * H, merged: 147 };
-  const year = { leadTimeMs: 11 * H, merged: 6570, days: 365 };
-  const shown = (w) => ({ leadTime: leadTimeText(w.leadTimeMs), merged: w.merged });
+  const w = (leadTimeMs, merged, days) => ({ leadTimeMs, merged, days });
+  const flow = { week: w(9 * H, 147, 7), month: w(11 * H, 705, 30), allTime: w(14 * H, 2380, 140) };
+  const awml = { week: w(6 * H, 34, 7), month: w(5 * H, 96, 30), allTime: w(5 * H, 312, 120) };
   return {
     source: "live", stale: false, ready: true,
     warning: "",
@@ -85,17 +84,10 @@ function demoFactory(now) {
     runners: { machine: { running: 7, queued: 1, oldestMs: 11 * MIN }, mac: { running: 1, queued: 0, oldestMs: null }, vps: { running: 1, queued: 0, oldestMs: null } },
     // Both factories side by side: See It Done's machine.dev with a job queued past 10 minutes, in red.
     factories: [
-      factoryRow("See It Done", { flow: { today, week }, workers: { running: 7, queued: 1, oldestMs: 11 * MIN }, limit: 10 }),
-      factoryRow("AWML", { flow: { today: { leadTimeMs: 2 * H, merged: 4 }, week: { leadTimeMs: 5 * H, merged: 21 } }, workers: { running: 2, queued: 0, oldestMs: null } }),
+      factoryRow("See It Done", { flow, workers: { running: 7, queued: 1, oldestMs: 11 * MIN }, limit: 10 }),
+      factoryRow("AWML", { flow: awml, workers: { running: 2, queued: 0, oldestMs: null } }),
     ],
-    flow: {
-      stale: false, ready: true,
-      today: shown(today),
-      week: { ...shown(week), mergedPerDay: mergedPerDay(week.merged) },
-      year: { leadTime: leadTimeText(year.leadTimeMs), mergedPerDay: mergedPerDay(year.merged, year.days) },
-      trend: leadTimeTrend(today.leadTimeMs, week.leadTimeMs),
-      mergedBehind: mergedBehind(today.merged, week.merged),
-    },
+    flow: { stale: false, ready: true },
   };
 }
 

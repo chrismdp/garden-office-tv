@@ -3,8 +3,9 @@
 // waits on Chris, what is stuck, the three stages an issue moves through, what is held behind
 // another issue, the open issues and the oldest open pull request, the last sweep, and the jobs
 // running and queued on each kind of runner with the factory's own limits. Every 15 minutes: the
-// flow, how long an issue takes from opened to done and how many pull requests merged, over the
-// last 24 hours and the last 7 days. Once a day: the same over the last 365 days.
+// last 7 days' closes and merges, and once a day everything before them: together, how long an
+// issue takes from opened to done and how many pull requests merged, over the last 7 days, the
+// last 30 days and all time.
 // Read-only, with a fine-grained token that can see that one repository (issues, pull requests
 // and Actions). Below that, each figure's control limit from an hourly sample of the figures, and
 // the warning line when a stage piles up past its own.
@@ -243,7 +244,7 @@ const GITHUB_DIR = ".github/";
 const CLOSE_WITHIN_MS = 10 * 60_000;
 
 // {touchesWorkflows(number, before), excludedIssue(issue, before)}: `before` runs before each
-// request GitHub is sent, for the year's pacing. Answers already known, or being asked, are not
+// request GitHub is sent, for the history's pacing. Answers already known, or being asked, are not
 // asked again. With a file, what is learned is written to it as it is learned.
 export function workflowLookups({ baseUrl, token, fetchImpl = fetch, file = null }) {
   const base = baseUrl.replace(/\/+$/, "");
@@ -310,21 +311,20 @@ async function keep(items, excluded) {
   return kept;
 }
 
-// --- The flow: lead time and merges, today and over the last 7 days -------------------------
+// --- The flow: lead time and merges, over the week, the month and all time ------------------
 
 const H = 60 * 60_000;
 const DAY_MS = 24 * H;
-const WEEK_MS = 7 * DAY_MS;
+const WEEK_DAYS = 7;
+const MONTH_DAYS = 30;
 const PER_PAGE = 100;
 const MOST = 1000; // GitHub's search gives no more than this
 
-// The last 24 hours and the last 7 x 24 hours. GitHub's date qualifiers are UTC dates, so
-// `since` is the UTC date of the week's start, and the items are then filtered exactly by their
-// timestamps.
-export function flowWindows(now) {
-  const t = now.getTime();
-  const week = t - WEEK_MS;
-  return { today: t - DAY_MS, week, since: utcDate(week) };
+// The last 7 x 24 hours. GitHub's date qualifiers are UTC dates, so `since` is the UTC date of
+// the week's start, and the items are then filtered exactly by their timestamps.
+export function flowWindow(now) {
+  const week = now.getTime() - WEEK_DAYS * DAY_MS;
+  return { week, since: utcDate(week) };
 }
 
 const utcDate = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -340,69 +340,101 @@ async function searchAll(base, token, fetchImpl, query) {
   }
 }
 
-const median = (xs) => {
+export const median = (xs) => {
   if (!xs.length) return null;
   const s = [...xs].sort((a, b) => a - b);
   const mid = Math.floor(s.length / 2);
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 };
 
-// {today, week}, each {leadTimeMs, merged}: the median time from opened to closed as completed
-// of the issues closed in the window (null when none closed), and the pull requests merged in it,
-// the factory's own workflow changes and the issues they closed left out.
+// A read of the flow, {at, from, merges, closes}: when it was made and what it covers; when each
+// pull request merged; and when each issue was closed as completed ({at, took}), took being its
+// time from opened to closed.
+export const mergedAt = (p) => Date.parse(p?.pull_request?.merged_at ?? p?.closed_at);
+export const flowRead = (at, from, merged, closed) => ({
+  at, from,
+  merges: merged.map(mergedAt),
+  closes: closed.map((i) => ({ at: Date.parse(i.closed_at), took: Date.parse(i.closed_at) - Date.parse(i?.created_at) })),
+});
+
+// The last 7 days, the factory's own workflow changes and the issues they closed left out.
 export async function fetchFlow(baseUrl, token, now, fetchImpl = fetch, lookups = workflowLookups({ baseUrl, token, fetchImpl })) {
   const base = baseUrl.replace(/\/+$/, "");
-  const w = flowWindows(now);
+  const w = flowWindow(now);
   const [closed, merged] = await Promise.all([
     searchAll(base, token, fetchImpl, `is:issue is:closed reason:completed closed:>=${w.since}`),
     searchAll(base, token, fetchImpl, `is:pr is:merged merged:>=${w.since}`),
   ]);
   const t = now.getTime();
-  const within = (from, at) => Number.isFinite(at) && at >= from && at <= t;
-  const closes = await keep(closed.filter((i) => within(w.week, Date.parse(i?.closed_at))), (i) => lookups.excludedIssue(i));
-  const merges = await keep(merged.filter((p) => within(w.week, mergedAt(p))), (p) => lookups.touchesWorkflows(p.number));
-  const leadTimes = closes.map((i) => ({ at: Date.parse(i.closed_at), took: Date.parse(i.closed_at) - Date.parse(i?.created_at) }));
-  const windowFrom = (from) => ({
-    leadTimeMs: median(leadTimes.filter((x) => within(from, x.at) && Number.isFinite(x.took)).map((x) => x.took)),
-    merged: merges.filter((p) => within(from, mergedAt(p))).length,
-  });
-  return { today: windowFrom(w.today), week: windowFrom(w.week) };
+  const inWeek = (at) => at >= w.week && at <= t;
+  const closes = await keep(closed.filter((i) => inWeek(Date.parse(i?.closed_at))), (i) => lookups.excludedIssue(i));
+  const merges = await keep(merged.filter((p) => inWeek(mergedAt(p))), (p) => lookups.touchesWorkflows(p.number));
+  return flowRead(t, w.week, merges, closes);
 }
 
-const mergedAt = (p) => Date.parse(p?.pull_request?.merged_at ?? p?.closed_at);
+// {week, month, allTime}, each {leadTimeMs, merged, days}, from the last read of the week and the
+// last read of the history: the median lead time (null when no issue closed), the merges, and the
+// days they cover (no more than since the first merge, and at least 1). What is older than the
+// week comes from the history, so the day-old history never misses what has merged since. The month
+// and all time are null until there is a history that reaches the week.
+export function flowFigures(recent, history) {
+  if (!recent) return null;
+  const whole = history != null && history.at >= recent.from;
+  const join = (k, at) => [...(whole ? history[k].filter((x) => at(x) < recent.from) : []), ...recent[k]];
+  const merges = join("merges", (x) => x);
+  const closes = join("closes", (x) => x.at);
+  const age = merges.length ? Math.max(1, (recent.at - merges.reduce((a, b) => Math.min(a, b))) / DAY_MS) : null;
+  const windowOf = (days) => {
+    const from = recent.at - days * DAY_MS;
+    return {
+      leadTimeMs: median(closes.filter((c) => c.at >= from && Number.isFinite(c.took)).map((c) => c.took)),
+      merged: merges.filter((at) => at >= from).length,
+      days: age == null ? null : Math.min(days, age),
+    };
+  };
+  return { week: windowOf(WEEK_DAYS), month: whole ? windowOf(MONTH_DAYS) : null, allTime: whole ? windowOf(Infinity) : null };
+}
 
-// --- The year ------------------------------------------------------------------------------
-// The last 365 days, read once a day. The merges and the closes are each read in chunks of 28 UTC
-// days, a chunk with more than GitHub's 1000 results split in two, with a pause before every
-// request after the first (the files and timelines asked about included), so a day's read stays
-// well inside the 30 searches a minute the queues share. The first merge gives how many days the
-// factory has been merging (at least 1, at most 365).
-const YEAR_DAYS = 365;
+// --- The history ---------------------------------------------------------------------------
+// Everything since the repositories were created, read once a day. The merges and the closes are
+// each read in chunks of 28 UTC days, a chunk with more than GitHub's 1000 results split in two,
+// with a pause before every request after the first (the files and timelines asked about
+// included), so a day's read stays well inside the 30 searches a minute the queues share.
+// lookups: null counts the factory's own workflow changes too (the AWML factories).
 const CHUNK_DAYS = 28;
-export const YEAR_PAUSE_MS = 4000;
+export const HISTORY_PAUSE_MS = 4000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function fetchYear(baseUrl, token, now, {
-  fetchImpl = fetch, pause = sleep, pauseMs = YEAR_PAUSE_MS, lookups = workflowLookups({ baseUrl, token, fetchImpl }),
+export async function fetchHistory(baseUrl, token, now, {
+  fetchImpl = fetch, pause = sleep, pauseMs = HISTORY_PAUSE_MS, repos = [REPO],
+  lookups = workflowLookups({ baseUrl, token, fetchImpl }),
 } = {}) {
   const base = baseUrl.replace(/\/+$/, "");
+  const where = repos.map((r) => `repo:${r}`).join(" ");
   const t = now.getTime();
-  const from = t - YEAR_DAYS * DAY_MS;
   let asked = 0;
   const before = async () => { if (asked++ > 0) await pause(pauseMs); };
-  const get = async (query, params) => {
+  let from = t;
+  for (const repo of repos) {
     await before();
-    const body = await getJson(searchUrl(base, query, params), "search", token, fetchImpl);
+    const created = Date.parse((await getJson(`${base}/repos/${repo}`, "repository", token, fetchImpl))?.created_at);
+    if (!Number.isFinite(created)) throw new Error("GitHub repository has no creation date");
+    from = Math.min(from, created);
+  }
+  const get = async (query, page) => {
+    await before();
+    const url = `${base}/search/issues?q=${encodeURIComponent(`${query} ${where}`)}&per_page=${PER_PAGE}&page=${page}`;
+    const body = await getJson(url, "search", token, fetchImpl);
     if (!Number.isInteger(body?.total_count) || !Array.isArray(body.items)) throw new Error("GitHub search has no items");
     return body;
   };
-  // Every item `query(start, end)` finds over the year, chunk by chunk.
-  const readYear = async (query) => {
+  // Every item `query(start, end)` finds, chunk by chunk.
+  const readAll = async (query) => {
     const found = [];
     const readChunk = async (startMs, endMs) => {
       const items = [];
       for (let page = 1; ; page++) {
-        const body = await get(query(utcDate(startMs), utcDate(endMs)), `per_page=${PER_PAGE}&page=${page}`);
+        const body = await get(query(utcDate(startMs), utcDate(endMs)), page);
         if (page === 1 && body.total_count > MOST && endMs > startMs) {
           const mid = startMs + Math.floor((endMs - startMs) / DAY_MS / 2) * DAY_MS;
           await readChunk(startMs, mid);
@@ -414,24 +446,17 @@ export async function fetchYear(baseUrl, token, now, {
       }
       found.push(...items);
     };
-    const first = Date.parse(utcDate(from));
     const last = Date.parse(utcDate(t));
-    for (let start = first; start <= last; start += CHUNK_DAYS * DAY_MS) {
+    for (let start = Date.parse(utcDate(from)); start <= last; start += CHUNK_DAYS * DAY_MS) {
       await readChunk(start, Math.min(last, start + (CHUNK_DAYS - 1) * DAY_MS));
     }
     return found;
   };
-  const inYear = (at) => Number.isFinite(at) && at >= from && at <= t;
-
-  const merged = await readYear((a, b) => `is:pr is:merged merged:${a}..${b}`);
-  const firstAt = Math.min(...merged.map(mergedAt).filter(Number.isFinite));
-  const days = Number.isFinite(firstAt) ? Math.min(YEAR_DAYS, Math.max(1, (t - firstAt) / DAY_MS)) : null;
-  const merges = await keep(merged.filter((p) => inYear(mergedAt(p))), (p) => lookups.touchesWorkflows(p.number, before));
-
-  const closed = await readYear((a, b) => `is:issue is:closed reason:completed closed:${a}..${b}`);
-  const closes = await keep(closed.filter((i) => inYear(Date.parse(i?.closed_at))), (i) => lookups.excludedIssue(i, before));
-  const took = closes.map((i) => Date.parse(i.closed_at) - Date.parse(i?.created_at)).filter(Number.isFinite);
-  return { leadTimeMs: median(took), merged: merges.length, days };
+  const merged = (await readAll((a, b) => `is:pr is:merged merged:${a}..${b}`)).filter((p) => mergedAt(p) <= t);
+  const merges = lookups ? await keep(merged, (p) => lookups.touchesWorkflows(p.number, before)) : merged;
+  const closed = (await readAll((a, b) => `is:issue is:closed reason:completed closed:${a}..${b}`)).filter((i) => Date.parse(i?.closed_at) <= t);
+  const closes = lookups ? await keep(closed, (i) => lookups.excludedIssue(i, before)) : closed;
+  return flowRead(t, from, merges, closes);
 }
 
 // A lead time as the screen shows it: minutes under an hour ("40 m"), hours under 48 ("5 h"),
@@ -445,22 +470,17 @@ export function leadTimeText(ms) {
   return `${(ms / (24 * H)).toFixed(1)} d`;
 }
 
-// Today's lead time against the 7 days': "faster" when shorter, "slower" when longer, null when
+// The week's lead time against the month's: "faster" when shorter, "slower" when longer, null when
 // they are the same or either is missing (no issue closed in that window).
-export function leadTimeTrend(todayMs, weekMs) {
-  if (!Number.isFinite(todayMs) || !Number.isFinite(weekMs) || todayMs === weekMs) return null;
-  return todayMs < weekMs ? "faster" : "slower";
+export function leadTimeTrend(weekMs, monthMs) {
+  if (!Number.isFinite(weekMs) || !Number.isFinite(monthMs) || weekMs === monthMs) return null;
+  return weekMs < monthMs ? "faster" : "slower";
 }
 
-// Merges as a daily average over a number of days (the week's 7 unless given), to a whole number.
-export function mergedPerDay(merged, days = 7) {
-  return Number.isFinite(merged) && Number.isFinite(days) && days > 0 ? Math.round(merged / days) : null;
-}
-
-// Today's merges are behind when fewer than the 7 days' daily average (the week's count over 7).
-export function mergedBehind(today, week) {
-  if (!Number.isFinite(today) || !Number.isFinite(week)) return false;
-  return today < week / 7;
+// The week's merges are behind when fewer a day than the month's, each {merged, days}.
+export function mergedBehind(week, month) {
+  if (!(week?.days > 0) || !(month?.days > 0)) return false;
+  return week.merged / week.days < month.merged / month.days;
 }
 
 // --- The control limits ---------------------------------------------------------------------
@@ -539,22 +559,21 @@ export function factoryWarning(figures, limits) {
 
 // --- A factory's row in the screen's table ------------------------------------------------
 // One factory's figures as the screen shows them, by name, so See It Done's and the AWML
-// factories' sit side by side: today's merges and the 7 days' daily average (behind when today's
-// are fewer), today's lead time and the 7 days' (with today's trend), and the jobs running (out of
-// the runners' limit, where there is one) and queued, late when one has waited past 10 minutes.
-// flow: {today, week} as fetchFlow gives them, or null before the first read. workers: {running,
-// queued, oldestMs} or null.
+// factories' sit side by side: the merges and the lead time of the week, the month and all time
+// (the week's merges behind when fewer a day than the month's, its lead time with its trend against
+// the month's), and the jobs running (out of the runners' limit, where there is one) and queued,
+// late when one has waited past 10 minutes.
+// flow: {week, month, allTime} as flowFigures gives them, or null before the first read. workers:
+// {running, queued, oldestMs} or null.
 const QUEUE_LATE_MS = 10 * 60_000;
 export function factoryRow(name, { flow = null, workers = null, limit = null, stale = false } = {}) {
   const queued = workers?.queued ?? 0;
+  const shown = (w) => ({ merged: w?.merged ?? null, lead: leadTimeText(w?.leadTimeMs) });
   return {
     name, stale,
-    merged: flow ? flow.today.merged : null,
-    perDay: flow ? mergedPerDay(flow.week.merged) : null,
-    behind: flow ? mergedBehind(flow.today.merged, flow.week.merged) : false,
-    lead: flow ? leadTimeText(flow.today.leadTimeMs) : null,
-    leadWeek: flow ? leadTimeText(flow.week.leadTimeMs) : null,
-    trend: flow ? leadTimeTrend(flow.today.leadTimeMs, flow.week.leadTimeMs) : null,
+    week: shown(flow?.week), month: shown(flow?.month), allTime: shown(flow?.allTime),
+    behind: mergedBehind(flow?.week, flow?.month),
+    trend: leadTimeTrend(flow?.week?.leadTimeMs, flow?.month?.leadTimeMs),
     running: workers ? workers.running ?? 0 : null,
     limit: Number.isFinite(limit) ? limit : null,
     queued,

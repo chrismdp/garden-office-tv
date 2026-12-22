@@ -12,7 +12,7 @@ const MOST = 1000; // as GitHub: no page past the first 1000 results
 const MERGED = /^is:pr is:merged merged:>=(\d{4}-\d{2}-\d{2})$/;
 const MERGED_RANGE = /^is:pr is:merged merged:(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/;
 
-export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [], found = {}, files = {}, timelines = {}, runs = [], lands = [], jobs = {}, asked = [], comments = {}, commits = {}, sweeps = [], factoryFiles = {} } = {}) {
+export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", pulls = [], closed = [], merged = [], found = {}, files = {}, timelines = {}, runs = [], lands = [], jobs = {}, asked = [], comments = {}, commits = {}, sweeps = [], factoryFiles = {}, createdAt = "2026-05-01T09:00:00Z" } = {}) {
   const fake = {
     counts, stuckTitle, pulls,
     runs, // workflow runs: [{id, status, created_at, head_branch, display_title}]
@@ -79,6 +79,7 @@ export async function startFakeGithub({ counts = {}, stuckTitle = "Stuck one", p
       const items = (fake.found[q] ?? madeUp).slice(0, Number(url.searchParams.get("per_page") ?? 30));
       return send(200, { total_count: total, incomplete_results: false, items });
     }
+    if (url.pathname === "/repos/chrismdp/seeitdone") return send(200, { full_name: "chrismdp/seeitdone", created_at: createdAt });
     if (url.pathname === "/repos/chrismdp/seeitdone/pulls") return send(200, fake.pulls);
     if (url.pathname === "/repos/chrismdp/seeitdone/actions/runs") {
       const status = url.searchParams.get("status");
