@@ -418,6 +418,9 @@
     #goals { min-height: 1px; }
     #factories, #flow .warning, #runners { order: 6; }
     #flow .warning, #runners { margin-top: -32px; }
+    /* The page scrolls, so the table has room between its lines. */
+    #factories thead th { padding-bottom: 8px; }
+    #factories .lead { line-height: 32px; padding-bottom: 14px; }
     #office { order: 7; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 20px 36px; }
     #office .q { display: flex; align-items: baseline; gap: 10px; }
     /* The heater is a button here: a tap toggles it between 19° and 12° (app.js). */
@@ -451,6 +454,9 @@
     #tv-display img { display: none !important; }
     body.call .tile, body.call .swap, body.call #markets, body.call #house-line { opacity: 1; }
   }
+  /* A narrower phone: a smaller table, so the factories' names stay whole. */
+  @media (max-width: 385px) { #factories { zoom: 0.9; } }
+  @media (max-width: 350px) { #factories { zoom: 0.77; } }
 </style>
 </head>
 <body>
