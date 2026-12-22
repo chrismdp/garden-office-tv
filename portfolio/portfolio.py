@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Copy how the portfolio is doing from Today's investments snapshot on the VPS to the Mac mini.
 
-Runs on chris-cp. Reads the snapshot over `ssh vps`, keeps only percentages (today, the week
-and all time, for the whole portfolio and for each account, the two SIPPs as one), a few short
+Runs on chris-cp. Reads the snapshot over `ssh vps`, keeps only percentages (today, the week,
+the month and all time, for the whole portfolio and for each account, the two SIPPs as one), a few short
 holding names with their day moves and one headline, and writes /var/lib/factory-floor/investments.json on chris-mini over
 `ssh chris-mini`. No money amount, unit count or price ever leaves the VPS copy: the TV needs
 none of them.
@@ -102,13 +102,15 @@ def account_order(label):
 
 
 def combine(parts):
-    """One row's figures from several accounts' (the two SIPPs): today, the week and all time.
+    """One row's figures from several accounts' (the two SIPPs): today, the week, the month and
+    all time.
 
-    parts: [{value, day, week, week_start_value, gain}], each account's value now, its day
-    move, its week so far, its value at the start of the week and its gain against the money
-    put in (percentages). Values stay here; only the percentages it returns leave the script.
+    parts: [{value, day, week, week_start_value, month, month_start_value, gain}], each account's
+    value now, its day move, its week and month so far, its value at the start of each and its
+    gain against the money put in (percentages). Values stay here; only the percentages it returns leave the script.
       Today: each account weighted by its value at the previous close, value / (1 + day).
       Week: each account weighted by its value at the start of the week, as the total's week.
+      Month: the same, by its value at the start of the month.
       All time: the combined value against the combined money put in, value / (1 + gain) each.
     An account without a figure, or without the value to weigh it, is left out of that figure;
     with none left the figure is None."""
@@ -124,60 +126,76 @@ def combine(parts):
     return {
         'day_change_pct': weighted((before(p, 'day'), p['day']) for p in parts),
         'week_change_pct': weighted((p['week_start_value'], p['week']) for p in parts),
+        'month_change_pct': weighted((p['month_start_value'], p['month']) for p in parts),
         'all_time_pct': (round((sum(v for _, v in put_in) / sum(c for c, _ in put_in) - 1) * 100, 4)
                          if put_in else None),
     }
 
 
-def week_move(points, day, day_move):
-    """The week so far for one account: (move in %, its value at the start of the week).
+def trading_day(day):
+    """The day a snapshot's figures belong to: one dated at the weekend counts as Friday's (the
+    investments feed runs on weekdays only, so Friday's last snapshot stands all weekend)."""
+    d = date.fromisoformat(day)
+    return d - timedelta(days=max(0, d.weekday() - 4))
 
-    The week starts at the close of the last trading day before this week's Monday (London
-    dates): the history's last point dated before that Monday (weekend points carry Friday's
-    index). It runs to now: the index at the last point dated before the snapshot's day (the
-    previous close), with the snapshot's live day move chained on, so
-        week = index(previous close) / index(start of week) * (1 + day move) - 1.
+
+def week_start(day):
+    d = trading_day(day)
+    return d - timedelta(days=d.weekday())
+
+
+def month_start(day):
+    return trading_day(day).replace(day=1)
+
+
+def move_since(points, first_day, day, day_move):
+    """The week or month so far for one account: (move in %, its value at the start of it).
+
+    It starts at the close of the last trading day before first_day, this week's Monday or the
+    1st of this month (London dates): the history's last point dated before it (weekend points
+    carry Friday's index). It runs to now: the index at the last point dated before the
+    snapshot's day (the previous close), with the snapshot's live day move chained on, so
+        move = index(previous close) / index(start) * (1 + day move) - 1.
     The history's own point for the snapshot's day, if it has one, is left out: it may be an
-    intraday figure, and the live day move is the one the screen shows under Today, so the
-    two columns always agree. On a Monday the previous close is the start of the week, so the
-    week is the day. A snapshot dated at the weekend counts as Friday's (the investments feed
-    runs on weekdays only, so Friday's last snapshot stands all weekend): the week stays at
-    Friday's close. An account whose history starts this week counts from its first point and
-    has no value at the start of the week, so it carries no weight in the total's week.
+    intraday figure, and the live day move is the latest there is. On the first trading day the
+    previous close is the start, so the move is the day's. Over a weekend it stays at Friday's
+    close (trading_day). An account whose history starts later counts from its first point and
+    has no value at the start, so it carries no weight in a combined figure.
     Returns (None, 0) without a day move or any history."""
     indexed = [p for p in points if p.get('twr_index') is not None]
     if day_move is None or not indexed:
         return None, 0.0
-    snapshot_day = date.fromisoformat(day)
-    trading_day = snapshot_day - timedelta(days=max(0, snapshot_day.weekday() - 4))
-    monday = (snapshot_day - timedelta(days=snapshot_day.weekday())).isoformat()
-    before_week = [p for p in indexed if p['date'] < monday]
-    start = before_week[-1] if before_week else indexed[0]
-    closes = [p for p in indexed if start['date'] <= p['date'] < trading_day.isoformat()]
+    before = [p for p in indexed if p['date'] < first_day.isoformat()]
+    start = before[-1] if before else indexed[0]
+    closes = [p for p in indexed if start['date'] <= p['date'] < trading_day(day).isoformat()]
     so_far = closes[-1]['twr_index'] / start['twr_index'] if closes else 1.0
-    week = round((so_far * (1 + day_move / 100) - 1) * 100, 4)
-    return week, (start.get('value_gbp') or 0.0) if before_week else 0.0
+    move = round((so_far * (1 + day_move / 100) - 1) * 100, 4)
+    return move, (start.get('value_gbp') or 0.0) if before else 0.0
 
 
 def accounts_summary(investments, history, day):
-    """Each row's day, week and all-time move, in the screen's order (accounts sharing a name
+    """Each row's day, week, month and all-time move, in the screen's order (accounts sharing a name
     combined), and the total's week (the accounts' weeks weighted by their values at the start
     of the week)."""
     histories = {a.get('name'): a.get('points') or [] for a in history.get('accounts') or []}
     groups, weighted, weight = {}, 0.0, 0.0
     for account in investments.get('accounts') or []:
         day_move = account.get('day_change_pct')
-        week, start_value = week_move(histories.get(account['name'], []), day, day_move)
+        points = histories.get(account['name'], [])
+        week, start_value = move_since(points, week_start(day), day, day_move)
+        month, month_start_value = move_since(points, month_start(day), day, day_move)
         if week is not None and start_value > 0:
             weighted, weight = weighted + start_value * week, weight + start_value
         groups.setdefault(account_label(account['name']), []).append({
             'value': account.get('value_gbp') or 0.0, 'day': day_move, 'week': week,
-            'week_start_value': start_value, 'gain': account.get('gain_pct')})
+            'week_start_value': start_value, 'month': month, 'month_start_value': month_start_value,
+            'gain': account.get('gain_pct')})
     rows = []
     for name, parts in groups.items():
         if len(parts) == 1:
             p = parts[0]
-            figures = {'day_change_pct': p['day'], 'week_change_pct': p['week'], 'all_time_pct': p['gain']}
+            figures = {'day_change_pct': p['day'], 'week_change_pct': p['week'], 'month_change_pct': p['month'],
+                       'all_time_pct': p['gain']}
         else:
             figures = combine(parts)
         rows.append({'name': name, **figures})

@@ -401,9 +401,9 @@ new ResizeObserver(() => renderGoals(state?.goals)).observe($("goals"));
 document.fonts.ready.then(() => renderGoals(state?.goals));
 
 // --- The portfolio: one row for each account ----------------------------------------------
-// Today, the week and all time. A row is made once per name and kept; a cell fades in briefly
-// when its figure changes, like the numbers above. Under the table, the day's big movers.
-const FIGURES = ["day", "week", "allTime"];
+// The week, the month and all time. A row is made once per name and kept; a cell fades in briefly
+// when its figure changes, like the numbers above. Under the table, the day's big movers, after the day's name.
+const FIGURES = ["week", "month", "allTime"];
 // A table cell's figure, fading in briefly when it changes; `none` marks a faint dash.
 function setCell(td, text, none) {
   td.classList.toggle("none", none);
@@ -436,7 +436,6 @@ function renderPortfolio(m) {
   markets.classList.toggle("dim", m?.source === "sample");
   const title = markets.querySelector("thead .title");
   setText(title, m?.label ?? "Portfolio");
-  setText(markets.querySelector("thead .day"), m?.dayLabel ?? "Today");
   const body = markets.querySelector("tbody");
   const rows = (m?.accounts ?? []).map((a) => [a.name, a]);
   rows.forEach(([name, figures], i) => {
@@ -445,7 +444,8 @@ function renderPortfolio(m) {
     if (body.rows[i] !== tr) body.insertBefore(tr, body.rows[i] ?? null);
   });
   while (body.rows.length > rows.length) body.rows[rows.length].remove();
-  const movers = (m?.movers ?? []).map((x) => `${x.name} ${signedPct(x.day)}`).join(" \u00b7 ");
+  const moved = (m?.movers ?? []).map((x) => `${x.name} ${signedPct(x.day)}`).join(" \u00b7 ");
+  const movers = moved && `${m.dayLabel}: ${moved}`;
   const v = markets.querySelector(".movers .v");
   if (v.textContent !== movers) {
     v.textContent = movers;

@@ -6,20 +6,20 @@ import { londonDay } from "./sid.js";
 //
 // Shape (portfolio/portfolio.py writes it): {fetched_at: iso, total: {day_change_pct,
 // week_change_pct, all_time_pct}, accounts: [{name, day_change_pct, week_change_pct,
-// all_time_pct}] (short names, in the screen's order, the two SIPPs as one), movers: [{name,
+// month_change_pct, all_time_pct}] (short names, in the screen's order, the two SIPPs as one), movers: [{name,
 // day_change_pct}] (every holding's day move), headline: string or null}. Percentages only; a
 // figure may be null.
 
-const sampleAccount = (name, day, week, allTime) => ({ name, day_change_pct: day, week_change_pct: week, all_time_pct: allTime });
+const sampleAccount = (name, day, week, month, allTime) => ({ name, day_change_pct: day, week_change_pct: week, month_change_pct: month, all_time_pct: allTime });
 
 export function marketsFixture(now = new Date()) {
   return {
     fetched_at: now.toISOString(),
     total: { day_change_pct: 0.4, week_change_pct: 1.3, all_time_pct: 8.2 },
     accounts: [
-      sampleAccount("ISA", 0.6, 1.8, 5.1),
-      sampleAccount("SIPP", 0.3, 1.1, 9.8),
-      sampleAccount("Company", -0.2, -0.6, 2.0),
+      sampleAccount("ISA", 0.6, 1.8, 2.4, 5.1),
+      sampleAccount("SIPP", 0.3, 1.1, 2.9, 9.8),
+      sampleAccount("Company", -0.2, -0.6, 0.7, 2.0),
     ],
     movers: [{ name: "Sample Co", day_change_pct: 1.2 }],
     headline: null,
@@ -28,9 +28,8 @@ export function marketsFixture(now = new Date()) {
 
 const weekdayFormat = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "long" });
 
-// The day column is the last market close's. "Today" when the snapshot was fetched today
-// (London); otherwise the day it belongs to, e.g. "Friday" on a Saturday. The sample is
-// labelled as such above the table: it is no day's figure.
+// The movers' day is the last market close's. "Today" when the snapshot was fetched today
+// (London); otherwise the day it belongs to, e.g. "Friday" on a Saturday.
 function dayLabel(markets, now) {
   const fetched = new Date(markets?.data?.fetched_at);
   if (markets?.source === "sample" || Number.isNaN(fetched.getTime()) || londonDay(fetched) === londonDay(now)) return "Today";
@@ -44,7 +43,7 @@ function pct(value) {
   if (!Number.isFinite(n)) return null;
   return (Math.sign(n) * Math.round(Math.abs(n) * 10)) / 10 || 0;
 }
-const figures = (row) => ({ week: pct(row?.week_change_pct), day: pct(row?.day_change_pct), allTime: pct(row?.all_time_pct) });
+const figures = (row) => ({ week: pct(row?.week_change_pct), month: pct(row?.month_change_pct), allTime: pct(row?.all_time_pct) });
 const named = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.name === "string" && x.name);
 
 // The day's big movers, for the quiet line under the table: up to two holdings whose day move
@@ -60,8 +59,8 @@ function bigMovers(list) {
     .map((m) => ({ name: m.name, day: pct(m.move) }));
 }
 
-// What the page shows: today, the week and all time for each account, to one decimal place,
-// with the table's title, the day column's heading and the big movers. The file's total is
+// What the page shows: the week, the month and all time for each account, to one decimal
+// place, with the table's title, the big movers and the day they moved on. The file's total is
 // not shown; its day move only tells a readable file. A stale file shows no accounts and no
 // movers, and never the sample; the sample's movers are never shown.
 export function marketsView(markets, now = new Date()) {

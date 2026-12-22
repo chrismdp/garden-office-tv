@@ -66,7 +66,7 @@ class Summarise(unittest.TestCase):
         self.assertEqual(out['fetched_at'], '2026-11-27T22:00:08+00:00')
 
 
-# --- The week, today and all time, per account -------------------------------------------------
+# --- The week, the month, today and all time, per account -------------------------------------------------
 # Made-up figures throughout. 23 November 2026 is a Monday; the Friday before it is 20 November.
 
 ACCOUNT_NAMES = ('Alex ISA', 'Alex SIPP', 'Sam SIPP', 'Example Ltd trading account')
@@ -167,6 +167,33 @@ class Week(unittest.TestCase):
         self.assertIsNone(out['total']['week_change_pct'])
 
 
+class Month(unittest.TestCase):
+    # October closes at 100 on Friday 30th; Monday 2 November closes at 110, Tuesday at 121.
+    MONTH = [100, 100, 100, 110, 121]  # Friday 30 October to Tuesday 3 November
+
+    def month(self, fetched_at, day_move, pts=None):
+        h = histories({'Alex ISA': points('2026-10-30', self.MONTH) if pts is None else pts})
+        return row(summarise(snapshot(fetched_at, {'Alex ISA': (day_move, 9.0)}), h), 'ISA')['month_change_pct']
+
+    def test_the_month_runs_from_the_last_close_before_the_1st_with_the_live_day_move(self):
+        self.assertAlmostEqual(self.month('2026-11-04T14:00:00+00:00', 1.0), 22.21, places=4)  # 1.21 * 1.01
+        self.assertEqual(self.month('2026-11-02T14:00:00+00:00', 0.7), 0.7, 'its first trading day is the day')
+
+    def test_a_weekend_in_a_new_month_still_shows_fridays_month(self):
+        # Sunday 1 November holds Friday 30 October's close; September closed at 80 on the 30th.
+        pts = points('2026-09-30', [80] * 29 + [100, 125])  # 29 October closes at 100
+        self.assertAlmostEqual(self.month('2026-11-01T10:00:00+00:00', 10.0, pts), 37.5, places=4)
+
+    def test_an_account_opened_this_month_counts_from_its_first_point(self):
+        self.assertAlmostEqual(self.month('2026-11-05T14:00:00+00:00', 0.0, points('2026-11-03', [1.0, 1.02])), 2.0, places=4)
+
+    def test_the_sipps_month_weights_each_by_its_value_at_the_start_of_the_month(self):
+        h = histories({'Alex SIPP': points('2026-10-30', [100, 100, 100, 102], value=3000.0),
+                       'Sam SIPP': points('2026-10-30', [100, 100, 100, 98], value=1000.0)})
+        out = summarise(snapshot('2026-11-03T09:00:00+00:00', {'Alex SIPP': (0.0, 0), 'Sam SIPP': (0.0, 0)}), h)
+        self.assertAlmostEqual(row(out, 'SIPP')['month_change_pct'], 1.0, places=4)
+
+
 class Accounts(unittest.TestCase):
     def test_today_and_all_time_per_account_and_for_the_total(self):
         out = summarise(snapshot('2026-11-24T09:00:00+00:00', {'Alex ISA': (0.4, 12.5), 'Sam SIPP': (-0.3, 30.25)},
@@ -194,7 +221,7 @@ class Accounts(unittest.TestCase):
         text = repr(out)
         for word in ('value', 'cash', 'cost', 'gain_gbp', 'deposits', '_gbp', '4321', '12345', '9876', '2469', '1111'):
             self.assertNotIn(word, text)
-        self.assertEqual(sorted(out['accounts'][0]), ['all_time_pct', 'day_change_pct', 'name', 'week_change_pct'])
+        self.assertEqual(sorted(out['accounts'][0]), ['all_time_pct', 'day_change_pct', 'month_change_pct', 'name', 'week_change_pct'])
         self.assertEqual(sorted(out['total']), ['all_time_pct', 'day_change_pct', 'week_change_pct'])
 
 
@@ -242,13 +269,13 @@ class Sipp(unittest.TestCase):
 
     def test_one_sipp_alone_shows_its_own_figures(self):
         out = summarise(snapshot('2026-11-24T09:00:00+00:00', {'Sam SIPP': (-0.3, 30.25)}), histories({}))
-        self.assertEqual(row(out, 'SIPP'), {'name': 'SIPP', 'day_change_pct': -0.3, 'week_change_pct': None,
+        self.assertEqual(row(out, 'SIPP'), {'name': 'SIPP', 'day_change_pct': -0.3, 'week_change_pct': None, 'month_change_pct': None,
                                             'all_time_pct': 30.25})
 
     def test_the_combined_row_carries_percentages_only(self):
         h = histories({'Alex SIPP': points('2026-11-20', [100, 100, 100, 102], value=3000.0)})
         out = summarise(snapshot('2026-11-24T09:00:00+00:00', both_sipps((2.0, 2.0), (-1.0, 65.0))), h)
-        self.assertEqual(sorted(row(out, 'SIPP')), ['all_time_pct', 'day_change_pct', 'name', 'week_change_pct'])
+        self.assertEqual(sorted(row(out, 'SIPP')), ['all_time_pct', 'day_change_pct', 'month_change_pct', 'name', 'week_change_pct'])
         for word in ('3060', '990', '3000', '600', 'value', '_gbp'):
             self.assertNotIn(word, repr(out))
 

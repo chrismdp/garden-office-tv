@@ -59,11 +59,11 @@ const DEMO_GOALS = [
 ].map((g) => ({ id: g.id, goals: g.goals.map((title) => ({ title })) }));
 
 function demoMarkets(now) {
-  const row = (name, day, week, allTime) => ({ name, day_change_pct: day, week_change_pct: week, all_time_pct: allTime });
+  const row = (name, day, week, month, allTime) => ({ name, day_change_pct: day, week_change_pct: week, month_change_pct: month, all_time_pct: allTime });
   return {
     fetched_at: now.toISOString(),
     total: { day_change_pct: 0.6, week_change_pct: 1.9, all_time_pct: 14.2 },
-    accounts: [row("ISA", 0.8, 2.4, 11.6), row("SIPP", 0.5, 1.7, 17.3), row("Company", -0.3, 0.4, 6.8)],
+    accounts: [row("ISA", 0.8, 2.4, 3.1, 11.6), row("SIPP", 0.5, 1.7, 2.6, 17.3), row("Company", -0.3, 0.4, -1.2, 6.8)],
     movers: [{ name: "Northwind Energy", day_change_pct: 5.3 }, { name: "Globex", day_change_pct: -4.1 }],
     headline: null,
   };

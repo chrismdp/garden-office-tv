@@ -74,7 +74,7 @@ test("without tokens the portfolio and the goals are sample data", async () => {
   try {
     const state = (await call(feed.port, "/api/state")).body;
     assert.equal(state.markets.source, "sample");
-    assert.equal(typeof state.markets.accounts[0].day, "number");
+    assert.equal(typeof state.markets.accounts[0].month, "number");
     assert.equal(state.goals.source, "sample");
     assert.equal(state.goals.ready, true);
     assert.equal(state.goals.stale, false);
@@ -235,14 +235,14 @@ test("the feed reads the investments file in its state directory: the table and 
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "ff-markets-"));
   fs.writeFileSync(path.join(stateDir, "investments.json"), JSON.stringify({
     fetched_at: new Date().toISOString(), total: { day_change_pct: -3.1, week_change_pct: -2.04, all_time_pct: 11.96 },
-    accounts: [{ name: "ISA", day_change_pct: -3.3, week_change_pct: -1.5, all_time_pct: 8 }],
+    accounts: [{ name: "ISA", day_change_pct: -3.3, week_change_pct: -1.5, month_change_pct: 2.5, all_time_pct: 8 }],
     movers: [{ name: "Tencent", day_change_pct: -6.2 }, { name: "Global", day_change_pct: -2.9 }], headline: "China tech sell-off",
   }));
   const feed = await startFeed({ env: {}, port: 0, webRoot, stateDir, log: () => {} });
   try {
     const state = (await call(feed.port, "/api/state")).body;
     assert.equal(state.markets.source, "live");
-    assert.deepEqual(state.markets.accounts, [{ name: "ISA", week: -1.5, day: -3.3, allTime: 8 }]);
+    assert.deepEqual(state.markets.accounts, [{ name: "ISA", week: -1.5, month: 2.5, allTime: 8 }]);
     assert.deepEqual(state.markets.movers, [{ name: "Tencent", day: -6.2 }]);
     assert.deepEqual(state.exceptions, []);
   } finally {

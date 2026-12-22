@@ -1,4 +1,4 @@
-// How the portfolio is doing (today, the week and all time, for each account, and
+// How the portfolio is doing (the week, the month and all time, for each account, and
 // the day's big movers): the real file on chris-mini when it is there and fresh, the sample
 // otherwise.
 import { test } from "node:test";
@@ -11,8 +11,8 @@ const file = (fetchedAt, extra = {}) => JSON.stringify({
   fetched_at: fetchedAt,
   total: { day_change_pct: -1.234, week_change_pct: 2.06, all_time_pct: 14.95 },
   accounts: [
-    { name: "ISA", day_change_pct: -1.25, week_change_pct: 0.04, all_time_pct: -3.7 },
-    { name: "Company", day_change_pct: null, week_change_pct: null, all_time_pct: 0 },
+    { name: "ISA", day_change_pct: -1.25, week_change_pct: 0.04, month_change_pct: 2.25, all_time_pct: -3.7 },
+    { name: "Company", day_change_pct: null, week_change_pct: null, month_change_pct: null, all_time_pct: 0 },
   ],
   history: [0.5, -0.4], movers: [{ name: "Tencent", day_change_pct: -6.2 }], headline: null, ...extra,
 });
@@ -23,17 +23,17 @@ test("marketsFrom uses the file while it is fresh", () => {
   assert.equal(m.data.total.day_change_pct, -1.234);
   assert.deepEqual(marketsView(m, now), {
     source: "live", label: "Portfolio", dayLabel: "Friday",
-    accounts: [{ name: "ISA", week: 0, day: -1.3, allTime: -3.7 }, { name: "Company", week: null, day: null, allTime: 0 }],
+    accounts: [{ name: "ISA", week: 0, month: 2.3, allTime: -3.7 }, { name: "Company", week: null, month: null, allTime: 0 }],
     movers: [{ name: "Tencent", day: -6.2 }],
   });
 });
 
 test("marketsView rounds every figure to one decimal place, and shows what it cannot read as nothing", () => {
   const m = { source: "live", data: { fetched_at: "2026-11-28T09:00:00Z", total: { day_change_pct: 0.05, week_change_pct: "x", all_time_pct: -0.04 },
-    accounts: [{ name: "ISA", day_change_pct: -0.04, week_change_pct: 12.349, all_time_pct: 123.45 }, { day_change_pct: 1 }, "nope", null] } };
+    accounts: [{ name: "ISA", day_change_pct: -0.04, week_change_pct: 12.349, month_change_pct: -0.04, all_time_pct: 123.45 }, { day_change_pct: 1 }, "nope", null] } };
   const v = marketsView(m, now);
   assert.equal(v.total, undefined, "the total is not shown");
-  assert.deepEqual(v.accounts, [{ name: "ISA", week: 12.3, day: 0, allTime: 123.5 }], "only accounts with a name");
+  assert.deepEqual(v.accounts, [{ name: "ISA", week: 12.3, month: 0, allTime: 123.5 }], "only accounts with a name");
 });
 
 test("a file from before the accounts were added shows no rows", () => {
@@ -64,7 +64,7 @@ test("marketsFrom shows the sample only when no file has arrived, labelled as th
   assert.equal(v.label, "Portfolio · sample");
   assert.equal(v.dayLabel, "Today");
   assert.deepEqual(v.accounts.map((a) => a.name), ["ISA", "SIPP", "Company"]);
-  for (const row of v.accounts) for (const k of ["week", "day", "allTime"]) assert.equal(typeof row[k], "number", k);
+  for (const row of v.accounts) for (const k of ["week", "month", "allTime"]) assert.equal(typeof row[k], "number", k);
 });
 
 // The day's big movers: up to two holdings that moved 4% or more either way, biggest first.
@@ -139,21 +139,21 @@ test("the England and Wales bank holidays, with weekend substitutes", () => {
   assert.deepEqual([...englandBankHolidays(2021)].filter((d) => d >= "2021-12").sort(), ["2021-12-27", "2021-12-28"], "Christmas on a Saturday");
 });
 
-// The day column is the last close's. Saturday 28 November 2026; the snapshot is Friday's.
+// The movers' day is the last close's. Saturday 28 November 2026; the snapshot is Friday's.
 const dayLabel = (fetchedAt, at) => marketsView({ source: "live", data: { fetched_at: fetchedAt, total: { day_change_pct: 0.4 } } }, new Date(at)).dayLabel;
 
-test("the day column says Today once today's snapshot has arrived", () => {
+test("the movers' day is Today once today's snapshot has arrived", () => {
   assert.equal(dayLabel("2026-11-27T22:00:08.208531+00:00", "2026-11-27T22:30:00Z"), "Today");
   assert.equal(dayLabel("2026-11-27T08:00:00Z", "2026-11-27T23:59:00Z"), "Today");
 });
 
-test("the day column names the snapshot's day when it is not today, as on a Saturday", () => {
+test("the movers' day is the snapshot's day when it is not today, as on a Saturday", () => {
   assert.equal(dayLabel("2026-11-27T22:00:08.208531+00:00", "2026-11-28T12:00:00Z"), "Friday");
   assert.equal(dayLabel("2026-11-27T22:00:08Z", "2026-11-28T00:00:30Z"), "Friday");
   assert.equal(dayLabel("2026-11-26T22:00:00Z", "2026-11-27T07:00:00Z"), "Thursday");
 });
 
-test("the day column goes by the day in London, in summer time too", () => {
+test("the movers' day goes by the day in London, in summer time too", () => {
   // 23:30 UTC on Thursday 2 July is 00:30 on Friday in London (BST).
   assert.equal(dayLabel("2026-07-02T23:30:00Z", "2026-07-03T12:00:00Z"), "Today");
   // 23:30 UTC on Friday 27 November is still Friday in London (GMT).
